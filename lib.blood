@@ -1,0 +1,11 @@
+namespace bloodampsuite
+
+pub fn apply_gain(sample: f32, gain: f32) -> f32 {
+    sample * gain
+}
+
+test "gain scales positive and negative samples" {
+    assert apply_gain(0.5, 2.0) == 1.0
+    assert apply_gain(-0.5, 0.5) == -0.25
+    assert apply_gain(1.0, 0.0) == 0.0
+}

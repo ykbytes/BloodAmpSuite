@@ -1,0 +1,69 @@
+namespace bloodampsuite
+
+test "host controls repair duplicate slots and chain positions" {
+    let p = DEFAULT
+    p[64] = 12.0
+    p[65] = 12.2
+    p[245] = p[244]
+    p[172] = 300.0
+    p[173] = std.f32.NAN
+    controls(mut p)
+    assert p[64] == 12.0 && p[65] == -1.0
+    assert p[244] == 0.0 && p[245] == 1.0
+    assert p[172] == 83.0 && p[173] == 6.0
+}
+
+test "Cover E keeps the original two pitch offsets" {
+    for degree in 0..12u64 {
+        let expected = if degree == 2 || degree == 9 { -50.0f32 } else { 0.0f32 }
+        assert fret_offset(9,degree) == expected
+    }
+}
+
+test "asset-free amp and cabinet render a diagnostic signal" {
+    let state = std.Vec.filled<f32>(440000,0.0)
+    assert prepare(mut state,44100) == 0
+    let fir = fallback_cabs()
+    let silent: [f32;0] = []
+    let audio: [f32;128] = [0.0;128]
+    let p = DEFAULT
+    controls(mut p)
+    assert studio(silent,fir[0..256],fir[0..256],mut state,p,mut audio,0.5) == 1
+    for sample in audio { assert sample == 0.0 }
+    let peak = 0.0f32
+    for block in 0..16u64 {
+        for j in 0..128u64 { audio[j] = 0.15*std.f32.sin((block*128+j).to_f32()*0.031344688) }
+        assert studio(silent,fir[0..256],fir[0..256],mut state,p,mut audio,0.5) == 1
+        for sample in audio {
+            assert std.f32.is_finite(sample)
+            peak = std.num.max(peak,std.f32.abs(sample))
+        }
+    }
+    assert peak > 0.001 && peak < 0.99
+}
+
+test "polyphonic detection resolves a clean triad and rejects the second harmonic" {
+    let m = init_midi(48000,MidiIds {})
+    m.mode = 1
+    for j in 0..1024u64 {
+        let angle = j.to_f32()*6.2831853/m.rate
+        m.history[j] = 0.10*(std.f32.sin(220.0*angle)+std.f32.sin(277.18263*angle)
+            +std.f32.sin(329.62756*angle)+0.3*std.f32.sin(440.0*angle))
+    }
+    let found = detect_notes(mut m,0.01)
+    for k in 0..128u64 {
+        assert (found[k] > 0.0) == (k == 57 || k == 61 || k == 64)
+    }
+}
+
+test "the tuner tracks a diagnostic input at 48 kHz" {
+    let m = Monitor {}
+    for i in 0..4800u64 { listen(mut m,0.12*std.f32.sin(0.02879793*i.to_f32()),48000.0) }
+    let period = guitar_period(m.samples,255+m.cursor,144)
+    assert std.f32.abs(44100.0/period-220.0) < 1.0
+}
+
+test "preset search is case insensitive" {
+    assert matches_search(BANK_NAMES[15],b"fusion")
+    assert !matches_search(BANK_NAMES[15],b"studio")
+}

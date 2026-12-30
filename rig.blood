@@ -1,0 +1,293 @@
+namespace bloodampsuite
+
+// One mono instance. 0..120 LSTM, 120..140 controls, filters and cursors,
+// 140..268 rate converter histories, 268..16652 mirrored FIR history.
+// The remaining space holds two 257-phase, 32-tap converter tables.
+priv const IN_BANK: u64 = 16652
+priv const OUT_BANK: u64 = 24876
+
+priv fn sane(x: f32, lo: f32, hi: f32, fallback: f32) -> f32 {
+    if !std.f32.is_finite(x) { return fallback }
+    std.num.clamp(x, lo, hi)
+}
+priv fn db(x: f32) -> f32 { std.f32.exp(x * 0.115129255) }
+
+// Low, mid and high are post-capture voicing controls. The residual
+// construction makes all three filters sum to unity at their detents.
+priv fn process_sample(w: [f32], ir: [f32], mut s: [f32], x: f32, target: [f32; 7]) -> f32 {
+    for k in 0..7u64 { s[120+k] += 0.003 * (target[k] - s[120+k]) }
+    let input = x * s[120]
+    if s.len() >= 57000 {
+        for j in 0..4u64 { s[33134+j] += 0.003*(s[33130+j]-s[33134+j]) }
+        // Tighten palm mutes before the nonlinear stage and retain pick attack.
+        let h = s[33100]
+        if h == 3.0 || h == 4.0 || h == 7.0 || h == 9.0 || h >= 12.0 {
+            s[33160] += 0.027*(input-s[33160])
+            s[33161] += 0.31*(input-s[33161])
+            input = input - 0.64*s[33160] + 0.24*(input-s[33161])
+        }
+        for j in 0..10u64 { s[33180+j] += 0.001*(s[33170+j]-s[33180+j]) }
+        // Parallel envelope compressor, bass contour and soft drive.
+        let level = std.f32.abs(input)
+        s[33190] += (if level > s[33190] { 0.006f32 } else { 0.00024f32 })*(level-s[33190])
+        input *= 1.0+s[33180]*(2.2/std.f32.sqrt(1.0+120.0*s[33190]*s[33190])-1.0)
+        s[33191] += 0.024*(input-s[33191])
+        input -= 0.84*s[33183]*s[33191]
+        let pushed = input*(1.0+5.0*s[33181])
+        input = pushed/std.f32.sqrt(1.0+12.0*s[33181]*pushed*pushed)
+        let fuzz = s[33134]
+        let z = input*70.0
+        input += fuzz*(0.16*z/std.f32.sqrt(1.0+z*z)-input)
+    }
+    let raw = if s.len() >= 57000 && s[33100] > 0.0 && s[33100] != 5.0 && s[33100] != 10.0 {
+        step(w, mut s, input * (0.12 + 5.0*s[121]*s[121]), 0.0)
+    } else { step(w, mut s, input, s[121]) }
+    if s.len() >= 57000 && (s[33100] == 1.0 || s[33100] == 2.0) { raw *= 6.0 }
+    // Block the capture's DC offset and fade its idle noise below the DI floor.
+    s[127] += 0.004976 * (raw - s[127])
+    s[128] = std.num.max(std.f32.abs(x), s[128] * 0.99972)
+    s[129] += 0.03 * (std.num.min(1.0f32, s[128] * 10000.0) - s[129])
+    let y = (raw - s[127]) * s[129]
+    s[130] += 0.03499 * (y - s[130])
+    s[131] += 0.28961 * (y - s[131])
+    let dry = s[130] * s[122] + (s[131] - s[130]) * s[123] + (y - s[131]) * s[124]
+    // Broad parallel presence boost around 1.5 kHz at the internal 44.1 kHz.
+    if s.len() >= 57000 {
+        let h = s[33100]
+        if h == 3.0 || h == 4.0 || h == 7.0 || h == 9.0 || h >= 12.0 {
+            s[33163] += 0.097*(dry-s[33163])
+            s[33164] += 0.37*(dry-s[33164])
+            let amount = if h == 3.0 || h == 12.0 { 1.65f32 } else { 0.73f32 }
+            dry += amount*(s[33164]-s[33163])
+        }
+    }
+    if s.len() >= 57000 {
+        s[33192] += 0.23*(dry-s[33192])
+        dry += s[33182]*1.6*(dry-s[33192])
+    }
+    let wet = convolve(ir, mut s, dry) * 0.25
+    let out = (dry + s[125] * (wet - dry)) * s[126]
+    if s.len() >= 57000 {
+        out = effects(mut s, out, wet * s[125] * s[126])
+    }
+    std.num.clamp(out, -0.98f32, 0.98f32)
+}
+
+// Write backwards so that forward SIMD loads pair h[k] with x[n-k].
+// Maintain history during bypass to allow click-free switches.
+priv fn convolve(ir: [f32], mut s: [f32], x: f32) -> f32 {
+    let n = ir.len()
+    let pos = if s[132] == 0.0 { n - 1 } else { s[132].to_u64() - 1 }
+    s[132] = pos.to_f32()
+    let start = 268 + pos
+    s[start] = x
+    s[start + n] = x
+    let a = spread(0.0)
+    let b = spread(0.0)
+    let c = spread(0.0)
+    let d = spread(0.0)
+    for k in 0..(n / 32) {
+        let j = k * 32
+        a = std.simd.f32x8.fma(load8(ir, j), load8(s, start + j), a)
+        b = std.simd.f32x8.fma(load8(ir, j+8), load8(s, start + j+8), b)
+        c = std.simd.f32x8.fma(load8(ir, j+16), load8(s, start + j+16), c)
+        d = std.simd.f32x8.fma(load8(ir, j+24), load8(s, start + j+24), d)
+    }
+    std.simd.f32x8.reduce_add((a+b)+(c+d))
+}
+
+priv fn bank(mut s: [f32], base: u64, ratio: f64, delay: f64) {
+    let cutoff = 0.94 * std.num.min(1.0f64, ratio)
+    for p in 0..257u64 {
+        let index = base + p * 32
+        let total = 0.0f64
+        for j in 0..32u64 {
+            let t = j.to_f64() - delay + p.to_f64()/256.0
+            let a = std.f64.PI * t
+            let sinc = if std.f64.abs(t) < 1.0e-9 { cutoff } else { std.f64.sin(a*cutoff) / a }
+            let tap = sinc * (0.42 + 0.5*std.f64.cos(a/16.0) + 0.08*std.f64.cos(a/8.0))
+            s[index+j] = tap.to_f32()
+            total += tap
+        }
+        for j in 0..32u64 { s[index+j] /= total.to_f32() }
+    }
+}
+
+pub fn prepare(mut s: [f32], rate: u32) -> i32 {
+    if s.len() < 33100 || rate < 32000 || rate > 192000 { return -1 }
+    for i in 0..s.len() { s[i] = 0.0 }
+    s[133] = rate.to_f32()
+    if rate == 44100 { return 0 }
+    let ratio = rate.to_f64()/44100.0
+    let latency = (16.5 + 16.0 * ratio).to_u64()
+    bank(mut s, IN_BANK, 1.0/ratio, 16.0)
+    bank(mut s, OUT_BANK, ratio, (latency.to_f64()-16.0)/ratio)
+    latency.to_i32()
+}
+
+priv fn interpolate(s: [f32], hist: u64, bank_start: u64, frac: f32) -> f32 {
+    let coeff = bank_start + (frac * 256.0 + 0.5).to_u64() * 32
+    let acc = spread(0.0)
+    for k in 0..4u64 {
+        acc = std.simd.f32x8.fma(load8(s, hist + k*8), load8(s, coeff + k*8), acc)
+    }
+    std.simd.f32x8.reduce_add(acc)
+}
+
+priv fn push_sample(mut s: [f32], cursor: u64, start: u64, x: f32) {
+    let pos = (s[cursor].to_u64() + 31) % 32
+    s[cursor] = pos.to_f32()
+    s[start + pos] = x
+    s[start + pos + 32] = x
+}
+
+@export("ember_run")
+pub fn render(data: [f32], impulse: [f32], mut s: [f32], controls: [f32], mut audio: [f32]) -> i32 {
+    let expanded = controls.len() == 27 && s.len() >= 57000 && data.len() > (14*6921+15*2048)
+    let size = if expanded { data.len()-(14*6921+15*2048) } else { impulse.len() }
+    let head = if expanded { (sane(controls[7],0.0,13.0,0.0)+0.5).to_u64() } else { 0u64 }
+    let offset = if head == 0 { 0u64 } else { head*6921+size }
+    if data.len() < offset+6921 { return 0 }
+    let w = data[offset..offset+6921]
+    let speaker = if expanded { (sane(controls[8],0.0,17.0,0.0)+0.5).to_u64() } else { 0u64 }
+    let base = if speaker >= 3 { 14*6921+size+(speaker-3)*2048 } else { 6921u64 }
+    let taps = if speaker >= 3 { 2048u64 } else { size }
+    let ir = if expanded { data[base..base+taps] } else { impulse }
+    if expanded {
+        for j in 0..10u64 {
+            s[33170+j] = sane(controls[17+j],0.0,1.0,0.0)
+            if s[137] == 0.0 { s[33180+j] = s[33170+j] }
+        }
+        if s[33100] != head.to_f32() || s[33101] != speaker.to_f32() {
+            for j in 268..16652u64 { s[j] = 0.0 }
+            s[132] = 0.0
+            s[33160] = 0.0
+            s[33161] = 0.0
+            s[33163] = 0.0
+            s[33164] = 0.0
+            for j in 0..120u64 { s[j] = 0.0 }
+            s[127] = 0.0
+            s[129] = 0.0
+            s[33120] = 0.0
+        }
+        for j in 0..4u64 { s[33130+j] = sane(controls[13+j],0.0,1.0,0.0) }
+        s[33100] = head.to_f32()
+        s[33101] = speaker.to_f32()
+        for j in 1..5u64 { s[33101+j] = sane(controls[8+j],0.0,1.0,0.0) }
+        if s[137] == 0.0 { s[33120] = 1.0; s[33116] = 1.0 }
+    }
+    if w.len() != 6921 || ir.len() == 0 || ir.len() > 8192 || ir.len()%32 != 0 ||
+       s.len() < 33100 || (!expanded && controls.len() != 7) || s[133] < 32000.0 { return 0 }
+    let target: [f32; 7] = [
+        db(sane(controls[0], -24.0, 12.0, -6.0)),
+        sane(controls[1], 0.0, 10.0, 2.4) * 0.1,
+        db(sane(controls[2], -12.0, 12.0, 0.0)),
+        db(sane(controls[3], -12.0, 12.0, 0.0)),
+        db(sane(controls[4], -12.0, 12.0, 0.0)),
+        sane(controls[5], 0.0, 1.0, 1.0),
+        db(sane(controls[6], -48.0, 6.0, -9.0))
+    ]
+    if s[137] == 0.0 {
+        for k in 0..7u64 { s[120+k] = target[k] }
+        s[137] = 1.0
+    }
+    let rate = s[133]
+    for j in 0..audio.len() {
+        let x = sane(audio[j], -2.0, 2.0, 0.0)
+        if rate == 44100.0 {
+            audio[j] = process_sample(w, ir, mut s, x, target)
+        } else {
+            // Integer phase in [0,rate). Always evaluate the model at 44.1 kHz.
+            push_sample(mut s, 134, 140, x)
+            let phase = s[136] + 44100.0
+            while phase >= rate {
+                phase -= rate
+                let input = interpolate(s, 140+s[134].to_u64(), IN_BANK, phase/44100.0)
+                let y = process_sample(w, ir, mut s, input, target)
+                push_sample(mut s, 135, 204, y)
+            }
+            s[136] = phase
+            audio[j] = interpolate(s, 204+s[135].to_u64(), OUT_BANK, phase/rate)
+        }
+    }
+    1
+}
+
+test "the cabinet returns its taps in time order across multiple wraps" {
+    let state: [f32; 332] = [0.0; 332]
+    let taps: [f32; 32] = [0.0; 32]
+    taps[0] = 0.625
+    taps[17] = -0.5
+    taps[31] = 0.125
+    for j in 0..96u64 {
+        let x = if j == 29 { 1.0f32 } else { 0.0f32 }
+        let y = convolve(taps, mut state, x)
+        let expected = if j >= 29 && j < 61 { taps[j-29] } else { 0.0f32 }
+        assert y == expected
+    }
+}
+
+// Cabinet resonance, envelope gate, soft saturation, tremolo and filtered echo.
+priv fn effects(mut s: [f32], input: f32, wet: f32) -> f32 {
+    for k in 0..4u64 { s[33106+k] += 0.003*(s[33102+k]-s[33106+k]) }
+    let cab = s[33101]
+    s[33110] += 0.003*((if cab >= 0.5 && cab < 1.5 { 1.0f32 } else { 0.0f32 })-s[33110])
+    s[33111] += 0.003*((if cab >= 1.5 && cab < 2.5 { 1.0f32 } else { 0.0f32 })-s[33111])
+    s[33112] += 0.021*(wet-s[33112])
+    s[33113] += 0.32*(wet-s[33113])
+    let resonant = wet - s[33114] + 2.0058*s[33115]
+    s[33114] = s[33115]
+    s[33115] = resonant * 0.994
+    let y = input + s[33110]*(0.32*(wet-s[33113])-0.43*s[33112]) + s[33111]*(0.65*s[33112]-0.64*(wet-s[33113])+0.00002*s[33115])
+    let threshold = s[33106]*s[33106]*0.015
+    let gate = if threshold <= 0.000001 { 1.0f32 } else { std.num.clamp((s[128]-threshold)*2.0/threshold,0.0f32,1.0f32) }
+    s[33116] += 0.008*(gate-s[33116])
+    s[33120] = std.num.min(1.0f32,s[33120]+0.002)
+    y *= s[33116]*s[33120]
+    // Blend a low-mid shelf into the saturation drive.
+    s[33162] += 0.061*(y-s[33162])
+    let z = (y+0.58*s[33107]*s[33162])*(1.0+3.0*s[33107])
+    y = z / std.f32.sqrt(1.0+z*z*s[33107]*3.0) / (1.0+s[33107])
+    s[33117] += 0.00002+0.00016*s[33185]
+    if s[33117] >= 1.0 { s[33117] -= 1.0 }
+    y *= 1.0 - s[33108]*(0.5+0.5*std.f32.sin(6.2831853*s[33117]))
+    // Slow four-stage all-pass sweep and interpolated modulated delay.
+    s[33140] += 0.000002+0.000020*s[33184]
+    if s[33140] >= 1.0 { s[33140] -= 1.0 }
+    let lfo = std.f32.sin(6.2831853*s[33140])
+    let a = 0.83 + 0.14*lfo
+    let ph = y
+    for j in 0..4u64 {
+        let next = s[33141+j] - a*ph
+        s[33141+j] = ph + a*next
+        ph = next
+    }
+    y += 0.5*s[33135]*(ph-y)
+    let idx = s[33145].to_u64()
+    s[48000+idx] = y
+    let delay = 660.0+110.0*lfo
+    let k = (idx+1024-delay.to_u64())%1024
+    let tap = s[48000+k]+(delay-delay.to_u64().to_f32())*(s[48000+(k+1023)%1024]-s[48000+k])
+    s[33145] = ((idx+1)%1024).to_f32()
+    y += 0.45*s[33136]*(tap-y)
+    let pos = s[33118].to_u64()
+    let period = std.num.min(14112.0f32,1764.0+12348.0*s[33186])
+    let read = (pos+14112-period.to_u64())%14112
+    let delayed = s[33200+read]+(period-period.to_u64().to_f32())*(s[33200+(read+14111)%14112]-s[33200+read])
+    s[33119] += 0.35*(delayed-s[33119])
+    s[33200+pos] = y + 0.8*s[33187]*s[33119]
+    s[33118] = ((pos+1)%14112).to_f32()
+    y += s[33109]*0.65*s[33119]
+    // Parallel damped reflections, pairwise co-prime lengths.
+    let lengths: [u64; 4] = [1301, 1543, 1747, 1867]
+    let room = 0.0f32
+    for j in 0..4u64 {
+        let at = s[33146+j].to_u64()
+        let address = 49024+j*1900+at
+        s[33150+j] += (0.96-0.82*s[33189])*(s[address]-s[33150+j])
+        room += s[33150+j]
+        s[address] = y + (0.37+0.60*s[33188])*s[33150+j]
+        s[33146+j] = ((at+1)%lengths[j]).to_f32()
+    }
+    y + room*0.18*s[33137]
+}

@@ -1,0 +1,257 @@
+namespace bloodampsuite
+
+extern service Map {
+    @indirect fn id(func: u64, handle: u64, uri: std.ffi.CStr) -> u32
+}
+
+@derive(Copy)
+struct MidiIds { sequence: u32 = 0, event: u32 = 0 }
+
+priv fn c_matches(address: u64, name: [u8]) -> bool needs { std.Unsafe } {
+    if address == 0 { return false }
+    let bytes = std.ffi.Ptr.from_raw<u8>(address)
+    for i in 0..name.len() { if bytes.read_at(i) != name[i] { return false } }
+    bytes.read_at(name.len()) == 0
+}
+
+priv fn midi_ids(features: u64) -> MidiIds needs { std.Unsafe, Map } {
+    if features == 0 { return MidiIds {} }
+    let list = std.ffi.Ptr.from_raw<u64>(features)
+    for i in 0..128u64 {
+        let address = list.read_at(i)
+        if address == 0 { break }
+        let item = std.ffi.Ptr.from_raw<u64>(address)
+        if c_matches(item.read_at(0),b"http://lv2plug.in/ns/ext/urid#map") {
+            let map = std.ffi.Ptr.from_raw<u64>(item.read_at(1))
+            if map.is_null() || map.read_at(1) == 0 { break }
+            return {
+                MidiIds {
+                    sequence: Map.id(map.read_at(1),map.read_at(0),c"http://lv2plug.in/ns/ext/atom#Sequence"),
+                    event: Map.id(map.read_at(1),map.read_at(0),c"http://lv2plug.in/ns/ext/midi#MidiEvent")
+                }
+            }
+        }
+    }
+    MidiIds {}
+}
+
+struct Midi {
+    ids: MidiIds,
+    rate: f32,
+    hop: u64,
+    decimate: u64,
+    history: [f32;1024] = [0.0;1024],
+    mono: [f32;352] = [0.0;352],
+    poly: [f32;768] = [0.0;768],
+    twiddle_r: [f32;1024] = [0.0;1024],
+    twiddle_i: [f32;1024] = [0.0;1024],
+    real: [f32;2048] = [0.0;2048],
+    imag: [f32;2048] = [0.0;2048],
+    low: [f32;4] = [0.0;4],
+    seen: [u32;128] = [0;128],
+    lost: [u32;128] = [0;128],
+    notes: [bool;128] = [false;128],
+    at: u64 = 0,
+    age: u64 = 0,
+    phase: u64 = 0,
+    clock: u64 = 0,
+    channel: u8 = 0,
+    mode: i32 = -1,
+    alpha: f32,
+}
+
+priv fn init_midi(rate: u32, ids: MidiIds) -> Midi {
+    let step = (rate.to_f32()/8000.0+0.5).to_u64()
+    let down = rate.to_f32()/step.to_f32()
+    let m = Midi { ids, rate: down, decimate: step, hop: (down*0.006+0.5).to_u64(),
+        alpha: 1.0-std.f32.exp(-18849.556/rate.to_f32()) }
+    for i in 0..1024u64 {
+        let angle = -6.2831853*i.to_f32()/2048.0
+        m.twiddle_r[i] = std.f32.cos(angle)
+        m.twiddle_i[i] = std.f32.sin(angle)
+        if i < 352 { m.mono[i] = (0.5-0.5*std.f32.cos(6.2831853*i.to_f32()/352.0))*4.0/352.0 }
+        if i < 768 { m.poly[i] = (0.5-0.5*std.f32.cos(6.2831853*i.to_f32()/768.0))*4.0/768.0 }
+    }
+    m
+}
+
+@derive(Copy)
+struct MidiOutput { buffer: u64, capacity: u64 = 0, size: u64 = 16, kind: u32 }
+
+priv fn midi_output(address: u64, ids: MidiIds) -> MidiOutput needs { std.Unsafe } {
+    let out = MidiOutput { buffer: address, kind: ids.event }
+    if address == 0 || ids.event == 0 || ids.sequence == 0 { return out }
+    let words = std.ffi.MutPtr.from_raw<u32>(address)
+    out.capacity = words.read_at(0).to_u64()
+    if out.capacity >= 16 {
+        words.write_at(0,8)
+        words.write_at(1,ids.sequence)
+        words.write_at(2,0)
+        words.write_at(3,0)
+    }
+    out
+}
+
+priv fn midi_write(mut out: MidiOutput, frame: u64, status: u8, key: u8, value: u8) -> bool needs { std.Unsafe } {
+    if out.size+24 > out.capacity { return false }
+    let base = out.buffer+out.size
+    std.ffi.MutPtr.from_raw<u64>(base).write(frame)
+    let atom = std.ffi.MutPtr.from_raw<u32>(base+8)
+    atom.write_at(0,3)
+    atom.write_at(1,out.kind)
+    std.ffi.MutPtr.from_raw<u64>(base+16).write(status.to_u64()|(key.to_u64()<<8u64)|(value.to_u64()<<16u64))
+    out.size += 24
+    std.ffi.MutPtr.from_raw<u32>(out.buffer).write((out.size-8).to_u32())
+    true
+}
+
+priv fn transform(mut m: Midi) {
+    let j = 0u64
+    let length = if m.mode == 1 { 768u64 } else { 352u64 }
+    for i in 0..2048u64 {
+        let window = if i >= length { 0.0 } else if m.mode == 1 { m.poly[i] } else { m.mono[i] }
+        m.real[j] = m.history[(m.at+1024-length+i)%1024]*window
+        m.imag[j] = 0.0
+        let bit = 1024u64
+        while bit != 0 && (j & bit) != 0 { j ^= bit; bit >>= 1u64 }
+        j ^= bit
+    }
+    let half = 1u64
+    while half < 2048 {
+        for i in 0..(1024/half) {
+            for j in 0..half {
+                let left = i*half*2+j
+                let right = left+half
+                let k = j*1024/half
+                let re = m.real[right]*m.twiddle_r[k]-m.imag[right]*m.twiddle_i[k]
+                let im = m.real[right]*m.twiddle_i[k]+m.imag[right]*m.twiddle_r[k]
+                m.real[right] = m.real[left]-re
+                m.imag[right] = m.imag[left]-im
+                m.real[left] += re
+                m.imag[left] += im
+            }
+        }
+        half <<= 1u64
+    }
+}
+
+priv fn detect_notes(mut m: Midi, floor: f32) -> [f32;128] {
+    let power = 0.0f32
+    let selected: [f32;128] = [0.0;128]
+    for i in 1..(m.hop*2+1) { power = std.num.max(power,std.f32.abs(m.history[(m.at+1024-i)%1024])) }
+    if power < floor { return selected }
+    transform(mut m)
+    let from = (62.0*2048.0/m.rate).to_u64()
+    let end = (1450.0*2048.0/m.rate).to_u64()
+    let peak = 0.0f32
+    for i in from-1..end+1 {
+        m.real[i] = std.f32.sqrt(m.real[i]*m.real[i]+m.imag[i]*m.imag[i])
+        peak = std.num.max(peak,m.real[i])
+    }
+    let strengths: [f32;128] = [0.0;128]
+    let roots: [f32;24] = [0.0;24]
+    let amps: [f32;24] = [0.0;24]
+    let count = 0u64
+    for i in from..end {
+        let a = m.real[i-1]
+        let b = m.real[i]
+        let c = m.real[i+1]
+        if b < floor || b < peak*0.14 || b < a || b <= c { continue }
+        let hz = (i.to_f32()+0.5*(c-a)/(2.0*b-a-c+0.000000000001))*m.rate/2048.0
+        let midi = std.f32.floor(69.5+12.0*std.f32.log2(hz/440.0))
+        if midi < 34.0 || midi >= 92.0 { continue }
+        let harmonic = for r in 0..count {
+            let n = std.f32.floor(hz/roots[r]+0.5)
+            if n >= 2.0 && n <= 12.0 && std.f32.abs(hz-n*roots[r]) < std.num.max(4.0,hz*0.015) && b < amps[r]*2.7 {
+                break true
+            }
+        } else { false }
+        if !harmonic && count < 24 {
+            roots[count] = hz
+            amps[count] = b
+            count += 1
+            strengths[midi.to_u64()] = std.num.max(b,strengths[midi.to_u64()])
+        }
+    }
+    let voices = if m.mode == 1 { 6u64 } else { 1u64 }
+    for _ in 0..voices {
+        let best = 0u64
+        let value = 0.0f32
+        for k in 34..92u64 {
+            let score = strengths[k]*(if m.notes[k] { 1.2f32 } else { 1.0f32 })
+            if score > value { value = score; best = k }
+        }
+        if best == 0 { break }
+        selected[best] = strengths[best]
+        strengths[best] = 0.0
+    }
+    selected
+}
+
+priv fn track_midi(mut m: Midi, mut out: MidiOutput, frame: u64, floor: f32, release: u32) needs { std.Unsafe } {
+    let selected = detect_notes(mut m,floor)
+    let minimum = if m.mode == 1 { 3u32 } else { 2u32 }
+    let new_note = false
+    for k in 34..92u64 {
+        m.seen[k] = if selected[k] > 0.0 { std.num.min(8u32,m.seen[k]+1) } else { 0u32 }
+        new_note = new_note || !m.notes[k] && m.seen[k] >= minimum
+    }
+    let active = 0u64
+    for k in 34..92u64 {
+        if m.notes[k] {
+            m.lost[k] = if selected[k] > 0.0 { 0u32 } else { std.num.min(1000u32,m.lost[k]+1) }
+            let release_now = selected[k] <= 0.0 && (m.lost[k] >= release || (m.mode == 0 && new_note))
+            if release_now && midi_write(mut out,frame,0x80u8+m.channel,k.to_u8(),0) { m.notes[k] = false }
+            else { active += 1 }
+        }
+    }
+    let voices = if m.mode == 1 { 6u64 } else { 1u64 }
+    for k in 34..92u64 {
+        if active >= voices { break }
+        if !m.notes[k] && m.seen[k] >= minimum {
+            let db = std.f32.log2(selected[k]*4.0)*9.63296
+            let velocity = std.num.clamp(112.0+db,1.0f32,127.0f32).to_u8()
+            if midi_write(mut out,frame,0x90u8+m.channel,k.to_u8(),velocity) {
+                m.notes[k] = true
+                m.lost[k] = 0
+                active += 1
+            }
+        }
+    }
+}
+
+priv fn set_mode(mut m: Midi, mut out: MidiOutput, mode: i32, channel: u8) -> bool needs { std.Unsafe } {
+    if m.mode == mode && m.channel == channel { return mode >= 0 }
+    for k in 34..92u64 {
+        if m.notes[k] {
+            if !midi_write(mut out,0,0x80u8+m.channel,k.to_u8(),0) { return false }
+            m.notes[k] = false
+        }
+    }
+    m.mode = mode
+    m.channel = channel
+    m.age = 0
+    m.clock = 0
+    m.phase = 0
+    m.at = 0
+    m.history = [0.0;1024]
+    m.low = [0.0;4]
+    m.seen = [0;128]
+    mode >= 0
+}
+
+priv fn midi_sample(mut m: Midi, mut out: MidiOutput, input: f32, frame: u64, floor: f32, release: u32) needs { std.Unsafe } {
+    let x = sane(input,-2.0,2.0,0.0)
+    for i in 0..4u64 { x = pole(mut m.low,i,x,m.alpha) }
+    m.phase += 1
+    if m.phase < m.decimate { return }
+    m.phase = 0
+    m.history[m.at] = x
+    m.at = (m.at+1)%1024
+    m.age = std.num.min(1024u64,m.age+1)
+    m.clock += 1
+    if m.clock >= m.hop {
+        m.clock = 0
+        if m.age >= (if m.mode == 1 { 448u64 } else { 208u64 }) { track_midi(mut m,mut out,frame,floor,release) }
+    }
+}

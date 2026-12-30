@@ -1,0 +1,61 @@
+namespace bloodampsuite
+
+extern service Telemetry {
+    fn time(clock: i32, @ptr mut parts: [u64]) -> i32 = "clock_gettime"
+    fn publish(addr: u64, v: u32, order: i32) = "__atomic_store_4"
+    fn fetch(addr: u64, order: i32) -> u32 = "__atomic_load_4"
+}
+priv fn now_ns() -> u64 needs { Telemetry } {
+    let parts: [u64;2] = [0;2]
+    let _ = Telemetry.time(1,mut parts)
+    parts[0]*1000000000+parts[1]
+}
+struct Monitor {
+    samples: [f32;512] = [0.0;512],
+    cursor: u64 = 0,
+    phase: f32 = 0.0,
+    low: f32 = 0.0,
+    filtered: f32 = 0.0,
+    frames: u64 = 0,
+    input: f32 = 0.0,
+    output: f32 = 0.0,
+    time: u64 = 0,
+    values: [f32;4] = [0.0;4],
+}
+priv fn listen(mut m: Monitor,x: f32,rate: f32) {
+    m.input += x*x
+    let a = 8200.0/rate
+    m.low += a*(x-m.low)
+    m.filtered += a*(m.low-m.filtered)
+    m.phase += 6300.0
+    if m.phase >= rate {
+        m.phase -= rate
+        m.samples[m.cursor] = m.filtered
+        m.samples[m.cursor+256] = m.filtered
+        m.cursor = (m.cursor+1)%256
+    }
+}
+priv fn report(mut p: Plugin,n: u64,start: u64,shared: u64) needs { std.Unsafe, Telemetry } {
+    p.monitor.frames += n
+    p.monitor.time += now_ns()-start
+    if p.monitor.frames >= p.rate.to_u64()/30 {
+        let frames = p.monitor.frames.to_f32()
+        let period = guitar_period(p.monitor.samples,255+p.monitor.cursor,144)
+        let cpu = p.monitor.time.to_f32()*p.rate.to_f32()/frames*0.0000001
+        p.monitor.values[0] = std.f32.sqrt(p.monitor.input/frames)
+        p.monitor.values[1] = std.f32.sqrt(p.monitor.output/frames)
+        p.monitor.values[2] = if period > 0.0 && p.monitor.values[0] > 0.001 { 44100.0/period } else { 0.0 }
+        p.monitor.values[3] = p.monitor.values[3]*0.82+0.18*cpu
+        p.monitor.input = 0.0
+        p.monitor.output = 0.0
+        p.monitor.frames = 0
+        p.monitor.time = 0
+        if shared != 0 {
+            for j in 0..4u64 {
+                let v = sane(p.monitor.values[j],0.0,10000.0,0.0)
+                Telemetry.publish(shared+4*j,(v*10000.0).to_u32(),0)
+            }
+        }
+    }
+    for j in 0..4u64 { write_sample(p.ports[256+j],0,p.monitor.values[j]) }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "bloodampsuite"
+    version: "0.1.0"
+    toolchain: "0.0.26"
+    ffi: Ffi { symbols: ["ember_*", "lv2_*", "calloc", "free", "fopen", "fread", "fclose", "__cxa_atexit", "@indirect", "lv2ui_descriptor", "X*", "cairo_*", "vst_*", "GetPluginFactory", "ModuleEntry", "ModuleExit", "dladdr", "__atomic_*", "getenv", "mkstemp", "write", "close", "rename", "unlink", "clock_gettime"], linux: Link { libs: ["X11", "atomic", "cairo", "dl"] } }
+}

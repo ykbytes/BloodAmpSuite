@@ -1,0 +1,185 @@
+namespace bloodampsuite
+
+priv fn fret_guide(mut e: Editor) needs { Draw } {
+    let c = e.gc
+    let scale = step_index(e,172)
+    let root = step_index(e,173)
+    let name = UI_TUNINGS[scale]
+    let key = UI_ROOTS[root]
+    rounded(c,282.0,205.0,966.0,408.0,12.0,0x645a53)
+    rounded(c,283.0,206.0,964.0,406.0,11.0,0x1d1d21)
+    title(c,302.0,240.0,160.0,18.0,"STANDARD E",WHITE)
+    button(mut e,467.0,220.0,72.0,34.0,"${key}  ▾",false,573)
+    button(mut e,547.0,220.0,207.0,34.0,"${name}  ▾",false,572)
+    button(mut e,1010.0,220.0,37.0,34.0,"‹",false,363)
+    button(mut e,1053.0,220.0,128.0,34.0,"Song tunings",true,362)
+    button(mut e,1187.0,220.0,37.0,34.0,"›",false,364)
+    let strings: [u64;6] = [64,59,55,50,45,40]
+    let pitch = e.meters[2]
+    let note = if pitch > 0.0 { std.f32.round(69.0+12.0*std.f32.log2(pitch/e.reference)).to_i32() } else { -1 }
+    box(c,305.0,285.0,881.0,211.0,0x121011)
+    for j in 0..6u64 {
+        let y = 301.0+j.to_f64()*35.6
+        line(c,305.0,y,1186.0,y,0.7+j.to_f64()*0.27,0x5d5855)
+        for i in 0..13u64 {
+            let x = 339.0+i.to_f64()*67.77
+            if j == 0 {
+                title(c,x-24.0,273.0,48.0,12.0,if i == 0 { "Open" } else { "${i}" },if i == 3 || i == 5 || i == 7 || i == 9 || i == 12 { GOLD } else { MUTED })
+                if i > 0 { box(c,x-34.0,285.0,if i == 1 { 3.0 } else { 1.0 },211.0,if i == 1 { WHITE } else { 0x665c56u64 }) }
+            }
+            let n = strings[j]+i
+            let degree = (n+12-root)%12
+            let cents = std.f32.round(fret_offset(scale,degree)).to_i32()
+            let label = UI_ROOTS[n%12]
+            let text = if cents == 0 { label } else if cents > 0 { "${label} +${cents}" } else { "${label} ${cents}" }
+            let col = if degree == 0 { WHITE } else if cents > 0 { GOLD } else if cents < 0 { MINT } else { MUTED }
+            if note == n.to_i32() { rounded(c,x-32.0,y-15.0,64.0,30.0,6.0,WHITE) }
+            rounded(c,x-30.0,y-13.0,60.0,26.0,5.0,if degree == 0 { 0x692d25 } else if cents != 0 { 0x24242a } else { 0x161519 })
+            title(c,x-28.0,y+4.5,56.0,12.0,text,col)
+            hitbox(mut e,x-30.0,y-13.0,60.0,26.0,700+(n%12).to_i32())
+        }
+    }
+    title(c,310.0,536.0,63.0,13.0,"Root",0xff9a87)
+    title(c,385.0,536.0,90.0,13.0,"+ Raised",GOLD)
+    title(c,493.0,536.0,95.0,13.0,"− Lowered",MINT)
+    title(c,790.0,536.0,423.0,13.0,"Offsets in cents    /    Click a note to set the root",MUTED)
+    button(mut e,307.0,559.0,128.0,34.0,"+  Add pedal",false,360)
+    title(c,737.0,582.0,482.0,13.0,if on(e,106) { "Play one string at a time    /    Live positions light up" } else { "FretShift bypassed" },MINT)
+}
+
+priv fn paint_stomp(mut e: Editor,p: u64,x: f64,y: f64,w: f64,slot: u64) needs { Draw } {
+    let c = e.gc
+    let h = w*1.8
+    let left = x-0.5*w
+    let lit = on(e,94+p)
+    let tint = PEDAL_COL[p]
+    rounded(c,left-2.0,y+5.0,w+4.0,h+6.0,19.0,0x101012)
+    sprite(mut e,14+p+(if lit { 30u64 } else { 0u64 }),left-w*0.01364,y,w*1.02728,h)
+    hitbox(mut e,left,y,w,h,800+slot.to_i32())
+    let col = if p == 3 || p == 9 || p == 12 || p == 16 || p == 22 { 0x4b1f15u64 }
+        else if p == 1 || p == 4 || p == 7 || p == 10 || p == 14 || p == 15 { RED } else { WHITE }
+    for i in 0..4u64 {
+        let dx = if i%2 == 0 { -0.211f64 } else { 0.211f64 }
+        let dy = if i < 2 { 0.145f64 } else { 0.352f64 }
+        dial(mut e,124+p*4+i,x+w*dx,y+h*dy,w*0.101,col)
+    }
+    if p == 12 {
+        title(c,x-0.4*w,y+h*0.656,0.2*w,16.0,display_value(173,e.values[173]),MINT)
+        title(c,x-0.17*w,y+h*0.653,0.55*w,14.0,display_value(172,e.values[172]),MINT)
+        hitbox(mut e,x-0.41*w,y+h*0.578,0.22*w,h*0.12,573)
+        hitbox(mut e,x-0.19*w,y+h*0.578,0.60*w,h*0.12,572)
+    }
+    if p == 24 || p == 25 {
+        let mode = display_value(224,e.values[224])
+        let channel = step_index(e,227)
+        let threshold = display_value(220,e.values[220])
+        title(c,x-0.36*w,y+h*0.65,w*0.72,15.0,if p == 25 { "${mode}   CH ${channel}" } else { "${threshold} dB" },if lit { MINT } else { MUTED })
+        if p == 25 { hitbox(mut e,x-0.36*w,y+h*0.58,w*0.72,h*0.11,224) }
+    }
+    if p == 4 && lit {
+        for j in 0..2u64 {
+            let prev = y+0.634*h
+            for i in 0..40u64 {
+                let t = i.to_f64()*0.025
+                let v = y+0.634*h+7.0*std.f64.sin(t*3.14)*std.f64.sin(t*24.0+(e.ticks%128).to_f64()*0.6+j.to_f64()*1.7)
+                line(c,x+w*(0.6*t-0.30),prev,x+w*(0.6*t-0.285),v,if j == 0 { 2.8 } else { 1.2 },if j == 0 { tint } else { WHITE })
+                prev = v
+            }
+        }
+    }
+    let bottom = y+h+15.0
+    hitbox(mut e,x-0.22*w,y+h*0.77,w*0.44,h*0.20,94+p.to_i32())
+    rounded(c,left,bottom,w,32.0,4.0,0x101013)
+    let number = if slot < 9 { "0${slot+1}" } else { "${slot+1}" }
+    title(c,left,bottom+21.0,42.0,12.0,number,MUTED)
+    title(c,left+40.0,bottom+21.0,w-80.0,12.0,if lit { "A C T I V E" } else { "B Y P A S S" },if lit { tint } else { MUTED })
+    title(c,left+w-34.0,bottom+22.0,34.0,16.0,"×",MUTED)
+    hitbox(mut e,left,bottom,w-34.0,32.0,94+p.to_i32())
+    hitbox(mut e,left+w-34.0,bottom,34.0,32.0,900+p.to_i32())
+}
+
+priv fn board_view(mut e: Editor) needs { Draw } {
+    let c = e.gc
+    let n = board_size(e)
+    let drawer = e.drawer
+    let visible = if drawer { 4u64 } else { 5u64 }
+    let pitch = if drawer { 231.5f64 } else { 245.6f64 }
+    let w = pitch-39.0
+    let h = w*1.8
+    title(c,194.0,90.0,260.0,13.0,"${n} / 30    •    Drag to move or replace",MUTED)
+    button(mut e,1081.0,67.0,174.0,36.0,if drawer { "Close collection" } else { "+  Add pedal" },drawer,360)
+    if slot_of(e,12) >= 0 { button(mut e,620.0,67.0,182.0,36.0,"FretShift tunings",false,362) }
+    if n > visible {
+        button(mut e,831.0,67.0,44.0,36.0,"‹",false,365)
+        let rail = e.rail
+        title(c,875.0,90.0,132.0,14.0,"${rail+1} – ${rail+visible}    /    ${n}",WHITE)
+        button(mut e,1007.0,67.0,44.0,36.0,"›",false,366)
+    }
+    let width = if drawer { 978.0f64 } else { 1280.0f64 }
+    sprite(mut e,if drawer { 75u64 } else { 74u64 },0.0,114.0,1280.0,606.0)
+    Draw.save(c)
+    Draw.box(c,0.0,114.0,width,606.0)
+    Draw.clip(c)
+    let j = 0u64
+    let prev = false
+    for i in 0..30u64 {
+        if e.values[64+i] < 0.0 { continue }
+        let p = step_index(e,64+i)
+        let x = 26.0+pitch*(0.5+j.to_f64()-e.slide)
+        if x+w*0.5 >= 0.0 && x-w*0.5 < width {
+            if j > 0 { sprite(mut e,if prev { 86u64 } else { 85u64 },x-pitch*0.5-28.5,373.0,57.0,150.0) }
+            paint_stomp(mut e,p,x,403.0-h*0.5,w,i)
+            if (e.drag >= 800 && e.drag < 900) && e.x >= x-w*0.5 && e.x < x+w*0.5 {
+                box(c,x-w*0.5,398.0-h*0.5,w,3.0,GOLD)
+            }
+        }
+        prev = on(e,94+p)
+        j += 1
+    }
+    if n > visible {
+        let length = width-72.0
+        box(c,36.0,707.0,length,4.0,0x101013)
+        box(c,36.0+length*e.slide/n.to_f64(),707.0,length*visible.to_f64()/n.to_f64(),4.0,RED)
+    }
+    if n == 1 && slot_of(e,12) >= 0 && !drawer { fret_guide(mut e) }
+    else if n < visible {
+        let x = 45.5+n.to_f64()*pitch
+        dim(c,x,403.0-h*0.5,w,h,0.58)
+        title(c,x,399.0,w,46.0,"+",MUTED)
+        title(c,x,432.0,w,14.0,"ADD PEDAL",WHITE)
+        hitbox(mut e,x,403.0-h*0.5,w,h,360)
+    }
+    Draw.restore(c)
+    if drawer {
+        box(c,978.0,114.0,302.0,606.0,0x19191c)
+        let groups: [str;3] = ["Classic","Creative","Pitch / MIDI"]
+        let tab = if e.scroll >= 8 { 2u64 } else if e.scroll >= 3 { 1u64 } else { 0u64 }
+        for i in 0..3u64 { button(mut e,989.0+i.to_f64()*95.0,118.0,89.0,32.0,groups[i],i == tab,370+i.to_i32()) }
+        Draw.save(c)
+        Draw.box(c,978.0,155.0,302.0,556.0)
+        Draw.clip(c)
+        for i in 0..30u64 {
+            let x = 989.0+(i%2).to_f64()*143.0
+            let y = 155.0+((i/2).to_f64()-e.browse)*92.66667
+            if y+86.0 < 155.0 || y > 711.0 { continue }
+            let present = slot_of(e,i) >= 0
+            let color = if present { PEDAL_COL[i] } else { 0x363639u64 }
+            rounded(c,x,y,137.0,86.0,5.0,color)
+            rounded(c,x+1.0,y+1.0,135.0,84.0,4.0,0x0d0e11)
+            sprite(mut e,14+i,x+5.0,y+8.0,40.0,70.0)
+            for k in 0..4u64 {
+                let id = 124+i*4+k
+                pointer(c,x+17.0+(k%2).to_f64()*16.0,y+18.0+(k/2).to_f64()*14.5,3.8,((e.values[id]-MIN[id])/(MAX[id]-MIN[id])).to_f64(),WHITE)
+            }
+            title(c,x+47.0,y+35.0,85.0,12.0,UI_PEDALS[i],WHITE)
+            title(c,x+47.0,y+59.0,85.0,12.0,if present { "− Remove" } else { "+ Add" },if present { color } else { MUTED })
+            hitbox(mut e,x,std.num.max(155.0f64,y),137.0,std.num.min(711.0f64,y+86.0)-std.num.max(155.0f64,y),850+i.to_i32())
+        }
+        box(c,1273.0,155.0+e.browse*37.0667,3.0,222.4,RED)
+        Draw.restore(c)
+    }
+    if e.drag >= 800 && e.drag < 880 && std.f64.abs(e.down_x-e.x)+std.f64.abs(e.down_y-e.y) > 5.0 {
+        let p = if e.drag >= 850 { (e.drag-850).to_u64() } else { step_index(e,64+(e.drag-800).to_u64()) }
+        layer(c,asset(mut e,p+14),e.x-76.0,e.y-132.0,152.0,264.0,0.8)
+    }
+}

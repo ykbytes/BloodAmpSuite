@@ -1,0 +1,92 @@
+namespace bloodampsuite
+
+// A small fixed-width user bank shared between formats. Only the UI reads
+// this file. Publish a complete snapshot by renaming a unique temporary file.
+extern service Library {
+    fn home(key: std.ffi.CStr) -> u64 = "getenv"
+    fn open_read(@ptr path: [u8], mode: std.ffi.CStr) -> u64 = "fopen"
+    fn temporary(@ptr mut path: [u8]) -> i32 = "mkstemp"
+    fn write(fd: i32,@ptr data: [f32], size: u64) -> i64 = "write"
+    fn close(fd: i32) -> i32 = "close"
+    fn rename(@ptr src: [u8],@ptr dst: [u8]) -> i32 = "rename"
+    fn unlink(@ptr path: [u8]) -> i32 = "unlink"
+}
+priv fn library_path() -> std.Vec<u8> needs { std.Unsafe, Library } {
+    let v = std.Vec.new<u8>()
+    let ptr = Library.home(c"HOME")
+    if ptr == 0 { return v }
+    for i in 0..4096u64 {
+        let c = std.ffi.Ptr.from_raw<u8>(ptr).read_at(i)
+        if c == 0 { break }
+        v.push(c)
+    }
+    if v.len() > 0 { v.push_bytes(b"/.bloodampsuite-v1") }
+    v
+}
+priv fn restore_library(mut e: Editor) needs { std.Unsafe, Library, Lib } {
+    let path = library_path()
+    if path.len() == 0 { return }
+    path.push(0)
+    let f = Library.open_read(path,c"rb")
+    if f == 0 { return }
+    let raw = std.Vec.filled<f32>(225+300*64,0.0)
+    let len = raw.len()
+    let n = Lib.read_floats(mut raw,4,len,f)
+    let _ = Lib.close(f)
+    if n < 225 || (n-225)%300 != 0 || raw[0] != 1.0 { return }
+    for i in 0..224u64 { e.fav[i] = raw[i+1] == 1.0 }
+    for j in 0..(n-225)/300 {
+        let base = 225+300*j
+        let chars = std.Vec.new<u8>()
+        for i in 0..48u64 {
+            let code = raw[base+i]
+            if !(code >= 32.0 && code <= 126.0) { break }
+            chars.push(code.to_u8())
+        }
+        let name = std.Vec.into_str_lossy(move chars)
+        let category = sane(raw[base+48],0.0,5.0,0.0).to_i32()
+        let values = DEFAULT
+        for i in 0..250u64 { values[i] = sane(raw[base+50+i],MIN[i],MAX[i],DEFAULT[i]) }
+        e.saved.push(UserSound { name: move name, category, values })
+    }
+}
+priv fn save_library(e: Editor) needs { std.Unsafe, Library } {
+    let path = library_path()
+    if path.len() == 0 { return }
+    let tmp = std.Vec.new<u8>()
+    tmp.push_bytes(path)
+    tmp.push_bytes(b".XXXXXX")
+    tmp.push(0)
+    path.push(0)
+    let raw = std.Vec.filled<f32>(225+300*e.saved.len(),0.0)
+    raw[0] = 1.0
+    for i in 0..224u64 { if e.fav[i] { raw[1+i] = 1.0 } }
+    for j in 0..e.saved.len() {
+        let base = 225+300*j
+        for i in 0..std.num.min(e.saved[j].name.len(),48u64) { raw[base+i] = e.saved[j].name.byte(i).to_f32() }
+        raw[base+48] = e.saved[j].category.to_f32()
+        for i in 0..250u64 { raw[base+50+i] = e.saved[j].values[i] }
+    }
+    let fd = Library.temporary(mut tmp)
+    if fd < 0 { return }
+    let n = Library.write(fd,raw,raw.len()*4)
+    let ok = Library.close(fd) == 0
+    if ok && n == (raw.len()*4).to_i64() && Library.rename(tmp,path) == 0 { return }
+    let _ = Library.unlink(tmp)
+}
+priv fn keyboard(mut e: Editor) needs { X11, HostUI } {
+    let key = 0u64
+    let bytes: [u8;16] = [0;16]
+    let n = X11.lookup(e.event,mut bytes,16,mut key,0)
+    e.dirty = true
+    if key == 65307 { e.popup = -1; return }
+    if e.popup != 300 && e.popup != 1004 && e.popup != 1007 { return }
+    if key == 65293 {
+        if e.popup == 300 { e.popup = -1 } else { popup_action(mut e,1009) }
+        return
+    }
+    if key == 65365 || key == 65366 { popup_action(mut e,if key == 65365 { 1011 } else { 1012 }); return }
+    if key == 65288 && e.text.len() > 0 { let _ = e.text.try_pop() }
+    if n == 1 && bytes[0] >= 32 && bytes[0] <= 126 && e.text.len() < 48 { e.text.push(bytes[0]) }
+    e.start = 0
+}

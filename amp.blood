@@ -1,0 +1,74 @@
+namespace bloodampsuite
+
+// Each group stores 8 cells in parallel. Each matrix row holds four
+// consecutive vectors for input, forget, candidate and output.
+@inline(always)
+priv fn spread(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+
+@inline(always)
+priv fn load8(x: [f32], at: u64) -> simd<f32, 8> {
+    std.simd.f32x8.load_slice(x, at)
+}
+
+// Range-reduced [7/6] Padé approximation followed by tanh(2x).
+@inline(always)
+priv fn squash(v: simd<f32, 8>) -> simd<f32, 8> {
+    let a = std.simd.f32x8.clamp(v, -9.0, 9.0) * spread(0.5)
+    let z = a * a
+    let num = a * (spread(135135.0) + z * (spread(17325.0) + z * (spread(378.0) + z)))
+    let den = spread(135135.0) + z * (spread(62370.0) + z * (spread(3150.0) + z * spread(28.0)))
+    let t = num / den
+    (t + t) / (spread(1.0) + t * t)
+}
+
+@inline(always)
+priv fn logistic(v: simd<f32, 8>) -> simd<f32, 8> {
+    spread(0.5) + spread(0.5) * squash(v * spread(0.5))
+}
+
+// State 0..40 is h(t-1), 40..80 is the cell, 80..120 holds h(t).
+priv fn step(w: [f32], mut s: [f32], x: f32, drive: f32) -> f32 {
+    let sum = spread(0.0)
+    for group in 0..5u64 {
+        let base = group * 1376
+        let i = load8(w, base) + spread(x) * load8(w, base + 32) + spread(drive) * load8(w, base + 64)
+        let f = load8(w, base + 8) + spread(x) * load8(w, base + 40) + spread(drive) * load8(w, base + 72)
+        let g = load8(w, base + 16) + spread(x) * load8(w, base + 48) + spread(drive) * load8(w, base + 80)
+        let o = load8(w, base + 24) + spread(x) * load8(w, base + 56) + spread(drive) * load8(w, base + 88)
+        for j in 0..40u64 {
+            let at = base + 96 + j * 32
+            let h = spread(s[j])
+            i = std.simd.f32x8.fma(h, load8(w, at), i)
+            f = std.simd.f32x8.fma(h, load8(w, at + 8), f)
+            g = std.simd.f32x8.fma(h, load8(w, at + 16), g)
+            o = std.simd.f32x8.fma(h, load8(w, at + 24), o)
+        }
+        let off = group * 8
+        let cell = logistic(f) * load8(s, 40 + off) + logistic(i) * squash(g)
+        let hidden = logistic(o) * squash(cell)
+        std.simd.f32x8.store_slice(cell, mut s, 40 + off)
+        std.simd.f32x8.store_slice(hidden, mut s, 80 + off)
+        sum = sum + hidden * load8(w, 6880 + off)
+    }
+    for k in 0..40u64 { s[k] = s[80 + k] }
+    x + w[6920] + std.simd.f32x8.reduce_add(sum)
+}
+
+// Export raw model for parity tests and offline analysis.
+@export("ember_amp")
+pub fn amp(w: [f32], mut s: [f32], mut audio: [f32], drive: f32) -> i32 {
+    if w.len() != 6921 || s.len() < 120 { return 0 }
+    for j in 0..audio.len() {
+        let x = audio[j]
+        audio[j] = step(w, mut s, x, drive)
+    }
+    1
+}
+
+test "vector nonlinearity tracks tanh including saturation" {
+    for k in 0..201u64 {
+        let x = (k.to_f32() - 100.0) * 0.12
+        let actual = std.simd.f32x8.lane(squash(spread(x)), 0)
+        assert std.f32.abs(actual - std.f32.tanh(x)) < 0.000002
+    }
+}

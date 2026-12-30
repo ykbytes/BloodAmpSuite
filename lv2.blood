@@ -1,0 +1,233 @@
+namespace bloodampsuite
+
+extern service Lib {
+    fn allocate(count: u64, size: u64) -> u64 = "calloc"
+    fn release(addr: u64) = "free"
+    fn open(path: u64, mode: std.ffi.CStr) -> u64 = "fopen"
+    fn read_floats(@ptr mut values: [f32], size: u64, count: u64, file: u64) -> u64 = "fread"
+    fn close(file: u64) -> i32 = "fclose"
+    fn on_exit(callback: std.ffi.CFn<fn(u64) -> ()>, addr: u64, dso: u64) -> i32 = "__cxa_atexit"
+}
+
+struct Plugin {
+    rate: u32,
+    midi: Midi,
+    latency: f32,
+    ports: [u64;260] = [0;260],
+    monitor: Monitor = Monitor {},
+    left: std.Vec<f32>,
+    right: std.Vec<f32>,
+    rig: std.Vec<f32>,
+    fallback: std.Vec<f32>,
+    first_cab_len: u64,
+    stereo: bool = true,
+}
+
+priv fn read_rig(bundle: u64) -> std.Vec<f32> needs { std.Unsafe, Lib } {
+    if bundle == 0 { return std.Vec.new<f32>() }
+    let path = std.ffi.Ptr.from_raw<u8>(bundle)
+    let name = std.Vec.with_capacity<u8>(256)
+    for i in 0..4096u64 {
+        let c = path.read_at(i)
+        if c == 0 { break }
+        name.push(c)
+    }
+    name.push_bytes(b"/rig.bin")
+    let raw = Lib.allocate(name.len()+1,1)
+    if raw == 0 { return std.Vec.new<f32>() }
+    let bytes = std.ffi.MutPtr.from_raw<u8>(raw)
+    for i in 0..name.len() { bytes.write_at(i,name[i]) }
+    let file = Lib.open(raw,c"rb")
+    Lib.release(raw)
+    if file == 0 { return std.Vec.new<f32>() }
+    defer { let _ = Lib.close(file) }
+    let limit = 14*6921+15*2048+8192
+    let data = std.Vec.filled<f32>(limit+1,0.0)
+    let n = Lib.read_floats(mut data,4,limit+1,file)
+    let fixed = 14*6921+15*2048
+    if n <= fixed || n > limit || (n-fixed)%32 != 0 { return std.Vec.new<f32>() }
+    for i in 0..n {
+        if std.f32.abs(data[i]) > 128.0 || data[i] != data[i] { return std.Vec.new<f32>() }
+    }
+    data.truncate(n)
+    data
+}
+
+priv fn fallback_cabs() -> std.Vec<f32> {
+    let taps = std.Vec.filled<f32>(18*256,0.0)
+    for model in 0..18u64 {
+        let fast = 0.39+0.021*(model%6).to_f32()
+        let slow = 0.986-0.002*(model/6).to_f32()
+        let decay = 0.96-0.004*(model%4).to_f32()
+        let lp = fast
+        let hp = (1.0-slow)*fast
+        let ring = 0.024f32
+        for i in 0..256u64 {
+            taps[model*256+i] = (lp-hp+ring*std.f32.sin(i.to_f32()*(0.025+0.006*model.to_f32())))*
+                10.0*(1.0-i.to_f32()/256.0)
+            lp *= 1.0-fast
+            hp = slow*hp+(1.0-slow)*lp
+            ring *= decay
+        }
+    }
+    taps
+}
+
+priv fn reset(mut p: Plugin) {
+    p.latency = prepare(mut p.left,p.rate).to_f32()
+    let _ = prepare(mut p.right,p.rate)
+    p.stereo = true
+}
+
+@c_fn("lv2_blood_instantiate")
+fn instantiate(_descriptor: u64, rate: f64, path: u64, features: u64) -> u64 {
+    if !(rate >= 32000.0 && rate <= 192000.0) { return 0 }
+    let rig = provide { std.Unsafe } { provide { Lib } { read_rig(path) } }
+    let impulse = if rig.len() == 0 { 0u64 } else { rig.len()-14*6921-15*2048 }
+    let ids = provide { std.Unsafe } { provide { Map } { midi_ids(features) } }
+    let p = Plugin {
+        midi: init_midi(rate.to_u32(),ids),
+        rate: rate.to_u32(), latency: 0.0, left: std.Vec.filled<f32>(440000,0.0),
+        right: std.Vec.filled<f32>(440000,0.0), rig: move rig,
+        fallback: fallback_cabs(), first_cab_len: impulse
+    }
+    reset(mut p)
+    std.hot.box_new_shared(move p)
+}
+
+@c_fn("lv2_blood_connect")
+fn connect(handle: u64, port: u32, data: u64) {
+    if port < 260 {
+        let _ = std.hot.try_with_box_mut<Plugin,()>(handle, |mut p| { p.ports[port.to_u64()] = data })
+    }
+}
+
+@c_fn("lv2_blood_activate")
+fn activate(handle: u64) {
+    let _ = std.hot.try_with_box_mut<Plugin,()>(handle, |mut p| { reset(mut p) })
+}
+
+priv fn impulse(bank: [f32], fallback: [f32], first: u64, id: u64) -> [f32] {
+    let index = std.num.min(id,17u64)
+    if first == 0 { return fallback[index*256..index*256+256] }
+    if index < 3 { return bank[6921..6921+first] }
+    let start = 14*6921+first+(index-3)*2048
+    bank[start..start+2048]
+}
+
+priv fn read_sample(addr: u64, i: u64) -> f32 needs { std.Unsafe } {
+    if addr == 0 { 0.0 } else { std.ffi.Ptr.from_raw<f32>(addr).read_at(i) }
+}
+
+priv fn write_sample(addr: u64, i: u64, x: f32) needs { std.Unsafe } {
+    if addr != 0 { std.ffi.MutPtr.from_raw<f32>(addr).write_at(i,x) }
+}
+
+priv fn render_plugin(mut p: Plugin, frames: u64, shared: u64) needs { std.Unsafe, Telemetry } {
+    let start = now_ns()
+    let settings = DEFAULT
+    for i in 0..250u64 {
+        if p.ports[i+4] != 0 { settings[i] = read_sample(p.ports[i+4],0) }
+    }
+    controls(mut settings)
+    write_sample(p.ports[254],0,p.latency)
+    let output = midi_output(p.ports[255],p.midi.ids)
+    let mode = -1i32
+    if output.capacity >= 40 && settings[119] > 0.5 {
+        for i in 64..94u64 { if settings[i] == 25.0 { mode = settings[224].to_i32() } }
+    }
+    let midi = set_mode(mut p.midi,mut output,mode,settings[227].to_u8()-1)
+    let threshold = db(settings[225])
+    let release = std.num.max(1u32,std.f32.ceil(settings[226]*0.001*p.midi.rate/p.midi.hop.to_f32()).to_u32())
+    let h = settings[8].to_u64()
+    let a = impulse(p.rig,p.fallback,p.first_cab_len,settings[21].to_u64())
+    let b = impulse(p.rig,p.fallback,p.first_cab_len,settings[29].to_u64())
+    let offset = h*6921+(if h == 0 { 0u64 } else { p.first_cab_len })
+    let w = if p.first_cab_len == 0 { p.rig[0..0] } else { p.rig[offset..offset+6921] }
+    let stereo = settings[2] >= 0.5
+    if stereo && !p.stereo {
+        for i in 0..440000u64 { p.right[i] = p.left[i] }
+    }
+    p.stereo = stereo
+    let pos = 0u64
+    while pos < frames {
+        let size = std.num.min(128u64,frames-pos)
+        let left: [f32;128] = [0.0;128]
+        let right: [f32;128] = [0.0;128]
+        for j in 0..size {
+            let l = read_sample(p.ports[0],pos+j)
+            let r = if p.ports[1] == 0 { l } else { read_sample(p.ports[1],pos+j) }
+            let source = settings[249]
+            left[j] = if source == 1.0 { r } else if source == 2.0 && !stereo { (l+r)*0.5 } else { l }
+            right[j] = if source == 2.0 { r } else { left[j] }
+            listen(mut p.monitor,left[j],p.rate.to_f32())
+            if midi {
+                let clean = if source == 2.0 { (l+r)*0.5 } else { left[j] }
+                midi_sample(mut p.midi,mut output,clean,pos+j,threshold,release)
+            }
+        }
+        let _ = studio(w,a,b,mut p.left,settings,mut left[0..size],if stereo { 0.0f32 } else { 0.5f32 })
+        if stereo { let _ = studio(w,a,b,mut p.right,settings,mut right[0..size],1.0) }
+        for j in 0..size {
+            p.monitor.output += left[j]*left[j]
+            write_sample(p.ports[2],pos+j,left[j])
+            write_sample(p.ports[3],pos+j,if stereo { right[j] } else { left[j] })
+        }
+        pos += size
+    }
+    report(mut p,frames,start,shared)
+}
+
+@c_fn("lv2_blood_run")
+fn run(handle: u64, frames: u32) {
+    provide { std.Unsafe } {
+        provide { Telemetry } { let _ = std.hot.try_with_box_mut<Plugin,()>(handle, |mut p| { render_plugin(mut p,frames.to_u64(),0) }) }
+    }
+}
+
+@c_fn("lv2_blood_cleanup")
+fn cleanup(handle: u64) { let _ = std.hot.try_box_drop<Plugin>(handle) }
+
+extern service Entry {
+    @c_symbol("lv2_blood_instantiate")
+    fn create() -> std.ffi.CFn<fn(u64, f64, u64, u64) -> u64>
+    @c_symbol("lv2_blood_connect")
+    fn port() -> std.ffi.CFn<fn(u64,u32,u64) -> ()>
+    @c_symbol("lv2_blood_activate")
+    fn activate() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("lv2_blood_run")
+    fn run() -> std.ffi.CFn<fn(u64,u32) -> ()>
+    @c_symbol("lv2_blood_cleanup")
+    fn cleanup() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("free")
+    fn free_callback() -> std.ffi.CFn<fn(u64) -> ()>
+}
+
+priv fn allocate_descriptor(words: u64) -> u64 needs { Lib, Entry } {
+    let addr = Lib.allocate(words,8)
+    if addr != 0 && Lib.on_exit(Entry.free_callback(),addr,0) != 0 {
+        Lib.release(addr)
+        return 0
+    }
+    addr
+}
+
+@export("lv2_descriptor")
+pub fn descriptor(index: u32) -> u64 {
+    if index != 0 { return 0 }
+    provide { std.Unsafe } {
+        provide { Lib, Entry } {
+            let addr = allocate_descriptor(8)
+            if addr == 0 { return 0 }
+            let uri = c"https://ykbytes.github.io/blood-dsp/pure"
+            let p = std.ffi.MutPtr.from_raw<u64>(addr)
+            p.write_at(0, uri.as_ptr())
+            p.write_at(1, Entry.create().raw())
+            p.write_at(2, Entry.port().raw())
+            p.write_at(3, Entry.activate().raw())
+            p.write_at(4, Entry.run().raw())
+            p.write_at(6, Entry.cleanup().raw())
+            addr
+        }
+    }
+}

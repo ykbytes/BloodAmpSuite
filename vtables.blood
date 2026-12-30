@@ -1,0 +1,235 @@
+namespace bloodampsuite
+
+// Linux x86-64 method order from Steinberg pluginterfaces. Each interface
+// points back to its owner at byte offset 8, including the primary one.
+extern service VTable {
+    @c_symbol("vst_query")
+    fn v_query() -> std.ffi.CFn<fn(u64,u64,u64) -> i32>
+    @c_symbol("vst_retain")
+    fn v_retain() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("vst_drop")
+    fn v_drop() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("vst_requirements")
+    fn v_requirements() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("vst_factory_info")
+    fn v_factory_info() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_count")
+    fn v_count() -> std.ffi.CFn<fn(u64) -> i32>
+    @c_symbol("vst_class_info")
+    fn v_class_info() -> std.ffi.CFn<fn(u64,i32,u64) -> i32>
+    @c_symbol("vst_create")
+    fn v_create() -> std.ffi.CFn<fn(u64,u64,u64,u64) -> i32>
+    @c_symbol("vst_class2")
+    fn v_class2() -> std.ffi.CFn<fn(u64,i32,u64) -> i32>
+    @c_symbol("vst_init")
+    fn v_init() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_terminate")
+    fn v_terminate() -> std.ffi.CFn<fn(u64) -> i32>
+    @c_symbol("vst_no_controller")
+    fn v_no_controller() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_mode")
+    fn v_mode() -> std.ffi.CFn<fn(u64,i32) -> i32>
+    @c_symbol("vst_buses")
+    fn v_buses() -> std.ffi.CFn<fn(u64,i32,i32) -> i32>
+    @c_symbol("vst_bus")
+    fn v_bus() -> std.ffi.CFn<fn(u64,i32,i32,i32,u64) -> i32>
+    @c_symbol("vst_route")
+    fn v_route() -> std.ffi.CFn<fn(u64,u64,u64) -> i32>
+    @c_symbol("vst_bus_active")
+    fn v_bus_active() -> std.ffi.CFn<fn(u64,i32,i32,i32,u8) -> i32>
+    @c_symbol("vst_active")
+    fn v_active() -> std.ffi.CFn<fn(u64,u8) -> i32>
+    @c_symbol("vst_load")
+    fn v_load() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_save")
+    fn v_save() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_arrange")
+    fn v_arrange() -> std.ffi.CFn<fn(u64,u64,i32,u64,i32) -> i32>
+    @c_symbol("vst_arrangement")
+    fn v_arrangement() -> std.ffi.CFn<fn(u64,i32,i32,u64) -> i32>
+    @c_symbol("vst_precision")
+    fn v_precision() -> std.ffi.CFn<fn(u64,i32) -> i32>
+    @c_symbol("vst_latency")
+    fn v_latency() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("vst_setup")
+    fn v_setup() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_processing")
+    fn v_processing() -> std.ffi.CFn<fn(u64,u8) -> i32>
+    @c_symbol("vst_process")
+    fn v_process() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_tail")
+    fn v_tail() -> std.ffi.CFn<fn(u64) -> u32>
+    @c_symbol("vst_restore")
+    fn v_restore() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_skip_state")
+    fn v_skip_state() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_parameters")
+    fn v_parameters() -> std.ffi.CFn<fn(u64) -> i32>
+    @c_symbol("vst_parameter")
+    fn v_parameter() -> std.ffi.CFn<fn(u64,u32,u64) -> i32>
+    @c_symbol("vst_display")
+    fn v_display() -> std.ffi.CFn<fn(u64,u32,f64,u64) -> i32>
+    @c_symbol("vst_parse")
+    fn v_parse() -> std.ffi.CFn<fn(u64,u32,u64,u64) -> i32>
+    @c_symbol("vst_plain")
+    fn v_plain() -> std.ffi.CFn<fn(u64,u32,f64) -> f64>
+    @c_symbol("vst_normalize")
+    fn v_normalize() -> std.ffi.CFn<fn(u64,u32,f64) -> f64>
+    @c_symbol("vst_get")
+    fn v_get() -> std.ffi.CFn<fn(u64,u32) -> f64>
+    @c_symbol("vst_set")
+    fn v_set() -> std.ffi.CFn<fn(u64,u32,f64) -> i32>
+    @c_symbol("vst_handler")
+    fn v_handler() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_view")
+    fn v_view() -> std.ffi.CFn<fn(u64,u64) -> u64>
+    @c_symbol("vst_platform")
+    fn v_platform() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_attach")
+    fn v_attach() -> std.ffi.CFn<fn(u64,u64,u64) -> i32>
+    @c_symbol("vst_remove")
+    fn v_remove() -> std.ffi.CFn<fn(u64) -> i32>
+    @c_symbol("vst_wheel")
+    fn v_wheel() -> std.ffi.CFn<fn(u64,f32) -> i32>
+    @c_symbol("vst_key")
+    fn v_key() -> std.ffi.CFn<fn(u64,u16,i16,i16) -> i32>
+    @c_symbol("vst_size")
+    fn v_size() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_sized")
+    fn v_sized() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_focus")
+    fn v_focus() -> std.ffi.CFn<fn(u64,u8) -> i32>
+    @c_symbol("vst_frame")
+    fn v_frame() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_fixed")
+    fn v_fixed() -> std.ffi.CFn<fn(u64) -> i32>
+    @c_symbol("vst_constrain")
+    fn v_constrain() -> std.ffi.CFn<fn(u64,u64) -> i32>
+    @c_symbol("vst_tick")
+    fn v_tick() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("vst_send")
+    fn v_send() -> std.ffi.CFn<fn(u64,u32,u32,u32,u64) -> ()>
+}
+
+priv fn table_context(base: u64, offset: u64) needs { std.Unsafe, VTable } {
+    let addr = base+2208+offset*12
+    put(base+offset,addr)
+    put(base+offset+8,base)
+    let t = std.ffi.MutPtr.from_raw<u64>(addr)
+    t.write_at(0,VTable.v_query().raw())
+    t.write_at(1,VTable.v_retain().raw())
+    t.write_at(2,VTable.v_drop().raw())
+    t.write_at(3,VTable.v_requirements().raw())
+}
+
+priv fn table_factory(base: u64, offset: u64) needs { std.Unsafe, VTable } {
+    let addr = base+2208+offset*12
+    put(base+offset,addr)
+    put(base+offset+8,base)
+    let t = std.ffi.MutPtr.from_raw<u64>(addr)
+    t.write_at(0,VTable.v_query().raw())
+    t.write_at(1,VTable.v_retain().raw())
+    t.write_at(2,VTable.v_drop().raw())
+    t.write_at(3,VTable.v_factory_info().raw())
+    t.write_at(4,VTable.v_count().raw())
+    t.write_at(5,VTable.v_class_info().raw())
+    t.write_at(6,VTable.v_create().raw())
+    t.write_at(7,VTable.v_class2().raw())
+}
+
+priv fn table_component(base: u64, offset: u64) needs { std.Unsafe, VTable } {
+    let addr = base+2208+offset*12
+    put(base+offset,addr)
+    put(base+offset+8,base)
+    let t = std.ffi.MutPtr.from_raw<u64>(addr)
+    t.write_at(0,VTable.v_query().raw())
+    t.write_at(1,VTable.v_retain().raw())
+    t.write_at(2,VTable.v_drop().raw())
+    t.write_at(3,VTable.v_init().raw())
+    t.write_at(4,VTable.v_terminate().raw())
+    t.write_at(5,VTable.v_no_controller().raw())
+    t.write_at(6,VTable.v_mode().raw())
+    t.write_at(7,VTable.v_buses().raw())
+    t.write_at(8,VTable.v_bus().raw())
+    t.write_at(9,VTable.v_route().raw())
+    t.write_at(10,VTable.v_bus_active().raw())
+    t.write_at(11,VTable.v_active().raw())
+    t.write_at(12,VTable.v_load().raw())
+    t.write_at(13,VTable.v_save().raw())
+}
+
+priv fn table_processor(base: u64, offset: u64) needs { std.Unsafe, VTable } {
+    let addr = base+2208+offset*12
+    put(base+offset,addr)
+    put(base+offset+8,base)
+    let t = std.ffi.MutPtr.from_raw<u64>(addr)
+    t.write_at(0,VTable.v_query().raw())
+    t.write_at(1,VTable.v_retain().raw())
+    t.write_at(2,VTable.v_drop().raw())
+    t.write_at(3,VTable.v_arrange().raw())
+    t.write_at(4,VTable.v_arrangement().raw())
+    t.write_at(5,VTable.v_precision().raw())
+    t.write_at(6,VTable.v_latency().raw())
+    t.write_at(7,VTable.v_setup().raw())
+    t.write_at(8,VTable.v_processing().raw())
+    t.write_at(9,VTable.v_process().raw())
+    t.write_at(10,VTable.v_tail().raw())
+}
+
+priv fn table_controller(base: u64, offset: u64) needs { std.Unsafe, VTable } {
+    let addr = base+2208+offset*12
+    put(base+offset,addr)
+    put(base+offset+8,base)
+    let t = std.ffi.MutPtr.from_raw<u64>(addr)
+    t.write_at(0,VTable.v_query().raw())
+    t.write_at(1,VTable.v_retain().raw())
+    t.write_at(2,VTable.v_drop().raw())
+    t.write_at(3,VTable.v_init().raw())
+    t.write_at(4,VTable.v_terminate().raw())
+    t.write_at(5,VTable.v_restore().raw())
+    t.write_at(6,VTable.v_skip_state().raw())
+    t.write_at(7,VTable.v_skip_state().raw())
+    t.write_at(8,VTable.v_parameters().raw())
+    t.write_at(9,VTable.v_parameter().raw())
+    t.write_at(10,VTable.v_display().raw())
+    t.write_at(11,VTable.v_parse().raw())
+    t.write_at(12,VTable.v_plain().raw())
+    t.write_at(13,VTable.v_normalize().raw())
+    t.write_at(14,VTable.v_get().raw())
+    t.write_at(15,VTable.v_set().raw())
+    t.write_at(16,VTable.v_handler().raw())
+    t.write_at(17,VTable.v_view().raw())
+}
+
+priv fn table_view(base: u64, offset: u64) needs { std.Unsafe, VTable } {
+    let addr = base+2208+offset*12
+    put(base+offset,addr)
+    put(base+offset+8,base)
+    let t = std.ffi.MutPtr.from_raw<u64>(addr)
+    t.write_at(0,VTable.v_query().raw())
+    t.write_at(1,VTable.v_retain().raw())
+    t.write_at(2,VTable.v_drop().raw())
+    t.write_at(3,VTable.v_platform().raw())
+    t.write_at(4,VTable.v_attach().raw())
+    t.write_at(5,VTable.v_remove().raw())
+    t.write_at(6,VTable.v_wheel().raw())
+    t.write_at(7,VTable.v_key().raw())
+    t.write_at(8,VTable.v_key().raw())
+    t.write_at(9,VTable.v_size().raw())
+    t.write_at(10,VTable.v_sized().raw())
+    t.write_at(11,VTable.v_focus().raw())
+    t.write_at(12,VTable.v_frame().raw())
+    t.write_at(13,VTable.v_fixed().raw())
+    t.write_at(14,VTable.v_constrain().raw())
+}
+
+priv fn table_timer(base: u64, offset: u64) needs { std.Unsafe, VTable } {
+    let addr = base+2208+offset*12
+    put(base+offset,addr)
+    put(base+offset+8,base)
+    let t = std.ffi.MutPtr.from_raw<u64>(addr)
+    t.write_at(0,VTable.v_query().raw())
+    t.write_at(1,VTable.v_retain().raw())
+    t.write_at(2,VTable.v_drop().raw())
+    t.write_at(3,VTable.v_tick().raw())
+}

@@ -1,0 +1,114 @@
+namespace bloodampsuite
+
+priv fn cab_view(mut e: Editor) needs { Draw } {
+    let c = e.gc
+    title(c,230.0,90.0,245.0,14.0,"Two independent impulse paths",MUTED)
+    let active = on(e,19)
+    button(mut e,1086.0,67.0,170.0,36.0,if active { "Cabinet active" } else { "Cabinet bypass" },active,19)
+    sprite(mut e,78,0.0,114.0,1280.0,606.0)
+    if !active { dim(c,0.0,114.0,697.0,566.0,0.4) }
+    for k in 0..2u64 {
+        let i = if k == 1 { e.selected } else { 1-e.selected }
+        let id = 20+i*8
+        let sign = if i == 0 { -1.0f64 } else { 1.0f64 }
+        let col = if i == 0 { GOLD } else { MINT }
+        let x = 349.0+sign*1.962*e.values[id+3].to_f64()
+        let depth = e.values[id+4].to_f64()/40.0
+        let y = 401.0+(depth-0.4)*228.9
+        let dx = sign*120.0
+        let dy = 545.0*(0.365-depth*0.14)
+        let enabled = on(e,id)
+        let phase = on(e,id+5)
+        let model = step_index(e,id+2)
+        let mic = asset(mut e,79+model)
+        let h = std.f64.sqrt(dx*dx+dy*dy)
+        let w = h*Draw.image_width(mic).to_f64()/std.num.max(1i32,Draw.image_height(mic)).to_f64()
+        line(c,x+dx,y+dy,x+dx+sign*32.0,680.0,10.0,0x0b0b0b)
+        line(c,x+dx,y+dy,x+dx+sign*32.0,680.0,1.2,0x535358)
+        if enabled { line(c,349.0,y,x,y,1.2,col) }
+        Draw.save(c)
+        Draw.translate(c,x,y)
+        Draw.rotate(c,-std.f64.atan2(dx,dy))
+        layer(c,mic,-w*0.5,0.0,w,h,if enabled { 1.0 } else { 0.58 })
+        box(c,-w*0.25,h*0.82,w*0.5,5.0,col)
+        Draw.restore(c)
+        rounded(c,x+sign*16.0-16.0,y-33.0,32.0,25.0,4.0,col)
+        rounded(c,x+sign*16.0-15.0,y-32.0,30.0,23.0,4.0,0x0b0c0c)
+        title(c,x+sign*16.0-15.0,y-15.0,30.0,14.0,if i == 0 { "A" } else { "B" },col)
+        for j in 0..6u64 {
+            let t = j.to_f64()*0.2
+            hitbox(mut e,x+dx*t-34.0,y+dy*t-34.0,68.0,68.0,340+i.to_i32())
+        }
+        let top = 126.0+288.0*i.to_f64()
+        disc(c,739.0,top+29.0,6.0,if enabled { col } else { 0x242428u64 })
+        button(mut e,1068.0,top+13.0,81.0,32.0,"Ø PHASE",phase,id.to_i32()+5)
+        button(mut e,1159.0,top+13.0,86.0,32.0,if enabled { "ACTIVE" } else { "MUTED" },enabled,id.to_i32())
+        let label = display_value(id+2,e.values[id+2])
+        let cab = display_value(id+1,e.values[id+1])
+        button(mut e,734.0,top+77.0,222.0,35.0,"${label}    ▾",false,402+id.to_i32())
+        button(mut e,970.0,top+77.0,274.0,35.0,"${cab}    ▾",false,401+id.to_i32())
+        let ids: [u64;4] = [3,4,6,7]
+        let suffix: [str;4] = ["%"," cm",""," dB"]
+        for j in 0..4u64 {
+            let param = id+ids[j]
+            let px = 798.0+j.to_f64()*127.5
+            dial(mut e,param,px,top+185.2,27.0,if i == 0 { RED } else { WHITE })
+            let v = display_value(param,e.values[param])
+            let unit = suffix[j]
+            title(c,px-60.0,top+249.0,120.0,13.0,"${v}${unit}",col)
+        }
+    }
+}
+
+priv fn rack_view(mut e: Editor) needs { Draw } {
+    let c = e.gc
+    let eq = on(e,36)
+    title(c,225.0,90.0,177.0,14.0,"Studio processing",MUTED)
+    button(mut e,936.0,67.0,144.0,36.0,"Flatten EQ",false,350)
+    button(mut e,1093.0,67.0,163.0,36.0,if eq { "EQ active" } else { "EQ bypass" },eq,36)
+    sprite(mut e,76,0.0,114.0,1280.0,606.0)
+    let active = asset(mut e,77)
+    for i in 0..4u64 {
+        let id = if i == 0 { 36u64 } else { 41+5*i }
+        let x = if i == 0 { 155.0f64 } else if i == 2 { 130.0f64 } else { 742.0f64 }
+        let y = if i == 0 { 280.6f64 } else if i == 1 { 463.4f64 } else { 625.6f64 }
+        let enabled = on(e,id)
+        if enabled {
+            Draw.save(c)
+            Draw.box(c,x-48.0,y-39.0,96.0,78.0)
+            Draw.clip(c)
+            layer(c,active,0.0,114.0,1280.0,606.0,1.0)
+            Draw.restore(c)
+        }
+        hitbox(mut e,x-55.0,y-25.0,110.0,50.0,id.to_i32())
+        if i == 0 { continue }
+        let num = step_index(e,id+1)
+        let readout = if i == 1 { if enabled { "ACTIVE" } else { "BYPASS" } } else if i == 2 { "${num} ms" } else { "${num}% TAIL" }
+        title(c,x-45.0,y+45.0,90.0,11.0,readout,if enabled { MINT } else { MUTED })
+        let units: [str;12] = [" dB",":1"," ms"," dB"," ms","%","%","%","%","%"," ms","%"]
+        for j in 0..4u64 {
+            let px = x+106.75+103.5*j.to_f64()
+            let param = id+j+1
+            dial(mut e,param,px,y-12.0,25.0,if i == 3 { WHITE } else { RED })
+            let v = display_value(param,e.values[param])
+            let unit = units[(i-1)*4+j]
+            title(c,px-47.0,y+49.0,94.0,12.0,"${v}${unit}",if i == 3 { 0x241e1bu64 } else if enabled { GOLD } else { WHITE })
+        }
+    }
+    let gate = slot_of(e,24) >= 0
+    let midi = slot_of(e,25) >= 0
+    button(mut e,68.0,449.0,258.0,36.0,if gate { "View gate" } else { "Add gate" },gate,351)
+    button(mut e,340.0,449.0,258.0,36.0,if midi { "View audio MIDI" } else { "Add audio MIDI" },midi,352)
+    for i in 0..9u64 {
+        let x = 317.94+101.89*i.to_f64()
+        let y = 255.0-e.values[37+i].to_f64()*6.65
+        rounded(c,x-20.0,y-13.0,40.0,29.0,3.0,0x050505)
+        for j in 0..24u64 {
+            let b = if j < 5 { 210-j*26 } else if j < 10 { 80-(j-5)*8 } else if j < 20 { 40+(j-10)*9 } else { 130-(j-20)*29 }
+            box(c,x-18.0,y-12.0+j.to_f64(),36.0,1.0,b*0x010101)
+        }
+        box(c,x-18.0,y-1.0,36.0,2.0,if eq { RED } else { MUTED })
+        title(c,x-37.0,362.0,74.0,13.0,display_value(37+i,e.values[37+i]),if eq { GOLD } else { MUTED })
+        hitbox(mut e,x-32.0,154.0,64.0,200.0,37+i.to_i32())
+    }
+}

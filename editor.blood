@@ -1,0 +1,259 @@
+namespace bloodampsuite
+
+extern service X11 {
+    fn lookup(event: u64,@ptr mut buf: [u8], size: i32,mut key: u64,state: u64) -> i32 = "XLookupString"
+    fn focus(display: u64,window: u64,revert: i32,time: u64) -> i32 = "XSetInputFocus"
+    fn resize(display: u64,window: u64,w: u32,h: u32) -> i32 = "XResizeWindow"
+    fn open_display(name: u64) -> u64 = "XOpenDisplay"
+    fn close_display(display: u64) -> i32 = "XCloseDisplay"
+    fn child(display: u64, parent: u64, x: i32, y: i32, w: u32, h: u32, border: u32, pixel: u64, bg: u64) -> u64 = "XCreateSimpleWindow"
+    fn destroy(display: u64, window: u64) -> i32 = "XDestroyWindow"
+    fn select(display: u64, window: u64, events: u64) -> i32 = "XSelectInput"
+    fn map(display: u64, window: u64) -> i32 = "XMapWindow"
+    fn pending(display: u64) -> i32 = "XPending"
+    fn next(display: u64, event: u64) -> i32 = "XNextEvent"
+    fn flush(display: u64) -> i32 = "XFlush"
+}
+
+extern service HostUI {
+    @indirect fn send(callback: u64, controller: u64, port: u32, size: u32, format: u32, @ptr value: [f32])
+}
+
+struct UserSound { name: str, category: i32, values: [f32;250] }
+struct Editor {
+    display: u64,
+    window: u64,
+    gc: u64,
+    surface: u64,
+    event: u64,
+    controller: u64,
+    send: u64,
+    path: std.Vec<u8>,
+    art: [u64;91] = [0;91],
+    hits: std.Vec<Hit>,
+    width: i32 = 1280,
+    height: i32 = 760,
+    preset: i32 = -1,
+    popup: i32 = -1,
+    start: u64 = 0,
+    category: i32 = -1,
+    keep: bool = false,
+    values: [f32;250] = DEFAULT,
+    alternate: [f32;250] = DEFAULT,
+    compare: bool = false,
+    undo: std.Vec<f32>,
+    redo: std.Vec<f32>,
+    page: u64 = 1,
+    dirty: bool = true,
+    drag: i32 = -1,
+    last_y: i32 = 0,
+    drag_value: f32 = 0.0,
+    drawer: bool = false,
+    scroll: u64 = 0,
+    rail: u64 = 0,
+    slide: f64 = 0.0,
+    browse: f64 = 0.0,
+    x: f64 = 0.0,
+    y: f64 = 0.0,
+    down_x: f64 = 0.0,
+    down_y: f64 = 0.0,
+    hover: i32 = -1,
+    ticks: u64 = 0,
+    tapped: u64 = 0,
+    travel: f64 = 0.0,
+    fav: [bool;224] = [false;224],
+    users: bool = false,
+    saved: std.Vec<UserSound>,
+    save_cat: i32 = 0,
+    save_pending: bool = false,
+    fav_only: bool = false,
+    tip: bool = true,
+    reference: f32 = 440.0,
+    meters: [f32;4] = [0.0;4],
+    selected: u64 = 0,
+    text: std.Vec<u8>,
+}
+
+@derive(Copy)
+struct Hit { x: f64, y: f64, w: f64, h: f64, code: i32 }
+
+priv fn switch_control(id: u64) -> bool { MIN[id] == 0.0 && MAX[id] == 1.0 }
+
+priv fn display_value(id: u64,value: f32) -> str {
+    if id == 22 || id == 30 {
+        let models: [str;4] = ["57  -  Dynamic","121  -  Ribbon","421  -  Dynamic","414  -  Condenser"]
+        return models[value.to_u64()].clone()
+    }
+    if id == 249 { return if value < 0.5 { "Left" } else if value < 1.5 { "Right" } else { "L + R" } }
+    if id == 8 { return UI_HEADS[value.to_u64()] }
+    if id == 21 || id == 29 { return UI_CABS[value.to_u64()] }
+    if id == 172 { return UI_TUNINGS[value.to_u64()] }
+    if id == 173 { return UI_ROOTS[value.to_u64()] }
+    if id >= 64 && id < 94 { return if value < 0.0 { "Empty" } else { UI_PEDALS[value.to_u64()] } }
+    if id == 224 { return if value < 0.5 { "Mono" } else { "Poly" } }
+    if switch_control(id) { return if value < 0.5 { "Off" } else { "On" } }
+    if id == 3 { return if value < 0.5 { "2x" } else if value < 1.5 { "4x" } else { "8x" } }
+    let rounded = std.f32.round(value*10.0)/10.0
+    "${rounded}"
+}
+
+priv fn update_editor(mut e: Editor, id: u64, value: f32) needs { HostUI } {
+    let step = UI_STEPS[id]
+    let snapped = std.f32.round((value-MIN[id])/step)*step+MIN[id]
+    let next = sane(snapped,MIN[id],MAX[id],DEFAULT[id])
+    if next != e.values[id] {
+        e.values[id] = next
+        HostUI.send(e.send,e.controller,(id+4).to_u32(),4,0,[next])
+        e.dirty = true
+    }
+}
+
+priv fn parent_window(features: u64) -> u64 needs { std.Unsafe } {
+    if features == 0 { return 0 }
+    let list = std.ffi.Ptr.from_raw<u64>(features)
+    for i in 0..128u64 {
+        let address = list.read_at(i)
+        if address == 0 { break }
+        let item = std.ffi.Ptr.from_raw<u64>(address)
+        if c_matches(item.read_at(0),b"http://lv2plug.in/ns/extensions/ui#parent") { return item.read_at(1) }
+    }
+    0
+}
+
+@c_fn("lv2_blood_ui_create")
+fn create_editor(_desc: u64, _uri: u64, _bundle: u64, send: u64, controller: u64, widget: u64, features: u64) -> u64 {
+    provide { std.Unsafe } {
+        provide { X11, Draw, Library, Lib } {
+            let parent = parent_window(features)
+            open_editor(parent,send,controller,widget,_bundle)
+        }
+    }
+}
+
+priv fn open_editor(parent: u64, send: u64, controller: u64, widget: u64,bundle: u64) -> u64 needs { std.Unsafe, X11, Draw, Library, Lib } {
+    if parent == 0 || send == 0 { return 0 }
+    let display = X11.open_display(0)
+    if display == 0 { return 0 }
+    let event = Lib.allocate(1,192)
+    if event == 0 { let _ = X11.close_display(display); return 0 }
+    let window = X11.child(display,parent,0,0,1280,760,0,0,0x15151a)
+    let surface = Draw.surface(display,window,Draw.visual(display,Draw.screen(display)),1280,760)
+    let gc = Draw.create(surface)
+    let _ = X11.select(display,window,32768u64|4u64|8u64|64u64|131072u64|1u64)
+    let _ = X11.map(display,window)
+    if widget != 0 { put(widget,window) }
+    let path = std.Vec.new<u8>()
+    if bundle != 0 {
+        for i in 0..4095u64 {
+            let b = std.ffi.Ptr.from_raw<u8>(bundle).read_at(i)
+            if b == 0 { break }
+            path.push(b)
+        }
+    }
+    let e = Editor { display, window, gc, surface, event, send, controller, path: move path,
+        hits: std.Vec.new<Hit>(), saved: std.Vec.new<UserSound>(), undo: std.Vec.new<f32>(), redo: std.Vec.new<f32>(), text: std.Vec.new<u8>() }
+    restore_library(mut e)
+    paint_editor(mut e)
+    std.hot.box_new_shared(move e)
+}
+
+@c_fn("lv2_blood_ui_cleanup")
+fn cleanup_editor(handle: u64) {
+    provide { X11, Draw, Library, Lib } {
+        let _ = std.hot.try_with_box_mut<Editor,()>(handle,|mut e| {
+            for i in 0..91u64 { if e.art[i] != 0 { Draw.release(e.art[i]) } }
+            Draw.destroy(e.gc)
+            Draw.release(e.surface)
+            let _ = X11.destroy(e.display,e.window)
+            let _ = X11.close_display(e.display)
+            Lib.release(e.event)
+        })
+    }
+    let _ = std.hot.try_box_drop<Editor>(handle)
+}
+
+@c_fn("lv2_blood_ui_port")
+fn editor_port(handle: u64, port: u32, size: u32, format: u32, data: u64) {
+    if port < 4 || (port >= 254 && port < 256) || port >= 260 || size != 4 || format != 0 || data == 0 { return }
+    provide { std.Unsafe } {
+        let _ = std.hot.try_with_box_mut<Editor,()>(handle,|mut e| {
+            if port >= 256 {
+                let j = port.to_u64()-256
+                let v = sane(read_sample(data,0),0.0,10000.0,0.0)
+                if v != e.meters[j] { e.meters[j] = v; e.dirty = true }
+            } else {
+                let id = port.to_u64()-4
+                let v = sane(read_sample(data,0),MIN[id],MAX[id],DEFAULT[id])
+                if v != e.values[id] { e.values[id] = v; e.dirty = true }
+            }
+        })
+    }
+}
+
+@c_fn("lv2_blood_ui_idle")
+fn idle_editor(handle: u64) -> i32 {
+    provide { std.Unsafe } {
+        provide { X11, Draw, Library, HostUI } {
+            let _ = std.hot.try_with_box_mut<Editor,()>(handle,|mut e| {
+                for _ in 0..128u64 {
+                    if X11.pending(e.display) == 0 { break }
+                    let _ = X11.next(e.display,e.event)
+                    let kind = std.ffi.Ptr.from_raw<u32>(e.event).read()
+                    if kind == 2 { keyboard(mut e) }
+                    if kind == 4 { let _ = X11.focus(e.display,e.window,2,0) }
+                    if kind == 22 { resize_ui(mut e) }
+                    if kind == 12 { e.dirty = true }
+                    if kind >= 4 && kind <= 6 { mouse_editor(mut e,kind) }
+                }
+                animate(mut e)
+                if e.save_pending { save_library(e); e.save_pending = false }
+                if e.dirty { paint_editor(mut e); e.dirty = false }
+            })
+        }
+    }
+    0
+}
+
+extern service EditorEntry {
+    @c_symbol("lv2_blood_ui_create")
+    fn create() -> std.ffi.CFn<fn(u64,u64,u64,u64,u64,u64,u64) -> u64>
+    @c_symbol("lv2_blood_ui_cleanup")
+    fn cleanup() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("lv2_blood_ui_port")
+    fn port() -> std.ffi.CFn<fn(u64,u32,u32,u32,u64) -> ()>
+    @c_symbol("lv2_blood_ui_extensions")
+    fn extensions() -> std.ffi.CFn<fn(u64) -> u64>
+    @c_symbol("lv2_blood_ui_idle")
+    fn idle() -> std.ffi.CFn<fn(u64) -> i32>
+}
+
+@c_fn("lv2_blood_ui_extensions")
+fn editor_extension(uri: u64) -> u64 {
+    provide { std.Unsafe } {
+        if !c_matches(uri,b"http://lv2plug.in/ns/extensions/ui#idleInterface") { return 0 }
+        provide { Lib, Entry, EditorEntry } {
+            let addr = allocate_descriptor(1)
+            if addr != 0 { std.ffi.MutPtr.from_raw<u64>(addr).write(EditorEntry.idle().raw()) }
+            addr
+        }
+    }
+}
+
+@export("lv2ui_descriptor")
+pub fn editor_descriptor(index: u32) -> u64 {
+    if index != 0 { return 0 }
+    provide { std.Unsafe } {
+        provide { Lib, Entry, EditorEntry } {
+            let addr = allocate_descriptor(5)
+            if addr == 0 { return 0 }
+            let p = std.ffi.MutPtr.from_raw<u64>(addr)
+            let uri = c"https://ykbytes.github.io/blood-dsp/pure#editor"
+            p.write_at(0,uri.as_ptr())
+            p.write_at(1,EditorEntry.create().raw())
+            p.write_at(2,EditorEntry.cleanup().raw())
+            p.write_at(3,EditorEntry.port().raw())
+            p.write_at(4,EditorEntry.extensions().raw())
+            addr
+        }
+    }
+}

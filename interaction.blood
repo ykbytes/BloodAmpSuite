@@ -1,0 +1,288 @@
+namespace bloodampsuite
+
+priv fn resize_ui(mut e: Editor) needs { std.Unsafe, Draw } {
+    let w = int_at(e.event+56)
+    let h = int_at(e.event+60)
+    if w >= 100 && h >= 100 && w <= 7680 && h <= 4320 {
+        e.width = w.to_i32()
+        e.height = h.to_i32()
+        Draw.resize(e.surface,e.width,e.height)
+        e.dirty = true
+    }
+}
+
+priv fn visible_limit(e: Editor) -> u64 {
+    let n = board_size(e)
+    let visible = if e.drawer { 4u64 } else { 5u64 }
+    if n > visible { n-visible } else { 0 }
+}
+priv fn approach(x: f64,target: u64) -> f64 {
+    let d = target.to_f64()-x
+    if std.f64.abs(d) < 0.006 { target.to_f64() } else { x+0.38*d }
+}
+priv fn animate(mut e: Editor) {
+    e.ticks += 1
+    if e.ticks == 3 && e.preset == -1 && e.undo.len() == 0 {
+        e.preset = restored_sound(e.values,e.saved)
+        e.dirty = true
+    }
+    e.rail = std.num.min(e.rail,visible_limit(e))
+    if e.slide != e.rail.to_f64() || e.browse != e.scroll.to_f64() {
+        e.slide = approach(e.slide,e.rail)
+        e.browse = approach(e.browse,e.scroll)
+        e.dirty = true
+    }
+    if e.page == 0 && on(e,98) && slot_of(e,4) >= 0 && e.ticks%2 == 0 { e.dirty = true }
+}
+priv fn locate(e: Editor) -> i32 {
+    for i in 0..e.hits.len() {
+        let r = e.hits[e.hits.len()-1-i]
+        if e.x >= r.x && e.x < r.x+r.w && e.y >= r.y && e.y < r.y+r.h { return r.code }
+    }
+    -1
+}
+priv fn remember(mut e: Editor) {
+    if e.undo.len() >= 250*64 {
+        for j in 250..e.undo.len() { e.undo[j-250] = e.undo[j] }
+        e.undo.truncate(250*63)
+    }
+    for i in 0..250u64 { e.undo.push(e.values[i]) }
+    e.redo.truncate(0)
+}
+priv fn apply_settings(mut e: Editor, v: [f32;250]) needs { HostUI } {
+    for id in 0..250u64 {
+        if e.values[id] != v[id] {
+            e.values[id] = v[id]
+            HostUI.send(e.send,e.controller,(id+4).to_u32(),4,0,[v[id]])
+        }
+    }
+    e.dirty = true
+}
+priv fn history(mut e: Editor, redo: bool) needs { HostUI } {
+    let n = if redo { e.redo.len() } else { e.undo.len() }
+    if n < 250 { return }
+    let v = DEFAULT
+    for i in 0..250u64 {
+        if redo { v[i] = e.redo[n-250+i]; e.undo.push(e.values[i]) }
+        else { v[i] = e.undo[n-250+i]; e.redo.push(e.values[i]) }
+    }
+    if redo { e.redo.truncate(n-250) } else { e.undo.truncate(n-250) }
+    apply_settings(mut e,v)
+}
+priv fn toggle_port(mut e: Editor,id: u64) needs { HostUI } {
+    let v = if on(e,id) { 0.0f32 } else { 1.0f32 }
+    update_editor(mut e,id,v)
+}
+
+priv fn choose(mut e: Editor,index: u64) needs { HostUI } {
+    remember(mut e)
+    let v = factory(index)
+    if e.keep && CATEGORY[index] == 5 {
+        let cursor = 65u64
+        for i in 64..94u64 {
+            if cursor < 94 && e.values[i] >= 0.0 && e.values[i] != 12.0 { v[cursor] = e.values[i]; cursor += 1 }
+        }
+        for i in 0..250u64 {
+            if (i < 64 || i >= 94) && i != 106 && (i < 172 || i > 175) { v[i] = e.values[i] }
+        }
+    }
+    apply_settings(mut e,v)
+    e.preset = index.to_i32()
+    e.rail = 0
+    e.slide = 0.0
+    if CATEGORY[index] == 5 { e.page = 0; e.drawer = false }
+}
+priv fn advance(mut e: Editor,d: i32,practice: bool) needs { HostUI } {
+    let id = e.preset
+    if id < 0 { id = if d < 0 { 0 } else { -1 } }
+    for _ in 0..160u64 {
+        id = (id+160+d)%160
+        if !practice || CATEGORY[id.to_u64()] == 5 { choose(mut e,id.to_u64()); return }
+    }
+}
+priv fn order_pedal(mut e: Editor,p: u64,at: i32,replace: bool) needs { HostUI } {
+    let n = board_size(e)
+    let was = slot_of(e,p)
+    let next: [f32;30] = [-1.0;30]
+    let pos = 0u64
+    for j in 0..30u64 {
+        let current = e.values[64+j]
+        if current < 0.0 { continue }
+        if j.to_i32() == at && pos < 30 { next[pos] = p.to_f32(); pos += 1 }
+        if current == p.to_f32() || (replace && j.to_i32() == at) { continue }
+        if pos < 30 { next[pos] = current; pos += 1 }
+    }
+    if at == 30 && pos < 30 { next[pos] = p.to_f32() }
+    for i in 0..30u64 { update_editor(mut e,64+i,next[i]) }
+    if was < 0 && at >= 0 { update_editor(mut e,94+p,1.0) }
+    if at < 0 { update_editor(mut e,94+p,0.0) }
+    if at == 30 && n >= 4 { e.rail = visible_limit(e) }
+}
+priv fn route_pedal(mut e: Editor,p: u64) needs { HostUI } {
+    if slot_of(e,p) < 0 {
+        let pos = if p == 24 && board_size(e) > 0 { 0i32 } else { 30i32 }
+        order_pedal(mut e,p,pos,false)
+    }
+    e.page = 0
+    e.rail = std.num.min(visible_limit(e),std.num.max(0i32,slot_of(e,p)).to_u64())
+}
+priv fn set_head(mut e: Editor,h: u64) needs { HostUI } {
+    update_editor(mut e,8,h.to_f32())
+    update_editor(mut e,19,if h == 5 || (h >= 8 && h <= 11) { 0.0 } else { 1.0 })
+}
+priv fn move_mic(mut e: Editor,id: u64) needs { HostUI } {
+    let x = std.f64.abs(e.x-349.0)/1.962
+    let y = 16.0+(e.y-401.0)/5.7225
+    e.selected = id
+    update_editor(mut e,23+id*8,x.to_f32())
+    update_editor(mut e,24+id*8,y.to_f32())
+}
+priv fn handle_action(mut e: Editor,k: i32,stamp: u64) needs { HostUI } {
+    e.dirty = true
+    if k == 300 || k == 362 {
+        e.popup = 300
+        e.users = false; e.fav_only = false; e.category = if k == 362 { 5 } else { -1 }
+        e.start = 0
+        e.text.truncate(0)
+    } else if k == 301 || k == 302 || k == 363 || k == 364 {
+        advance(mut e,if k == 301 || k == 363 { -1 } else { 1 },k >= 363)
+    } else if k == 303 || k == 304 {
+        if (k == 304) != e.compare {
+            let v = e.alternate
+            e.alternate = e.values
+            e.compare = !e.compare
+            apply_settings(mut e,v)
+        }
+    } else if k == 305 {
+        remember(mut e)
+        if slot_of(e,24) >= 0 { toggle_port(mut e,118) }
+        else {
+            let page = e.page
+            route_pedal(mut e,24)
+            e.page = page
+            update_editor(mut e,4,0.0)
+        }
+    } else if k == 306 || k == 307 || k == 315 { e.popup = k }
+    else if k == 308 {
+        if stamp > e.tapped+199 && stamp <= e.tapped+1500 {
+            remember(mut e)
+            let ms = (stamp-e.tapped).to_f32()
+            update_editor(mut e,62,60000.0/ms)
+            update_editor(mut e,52,ms)
+            update_editor(mut e,144,(ms-10.0)/9.9)
+            update_editor(mut e,200,ms)
+        }
+        e.tapped = stamp
+    } else if k == 309 || k == 314 { history(mut e,k == 314) }
+    else if k >= 310 && k <= 313 { e.page = (k-310).to_u64() }
+    else if k >= 330 && k <= 333 {
+        remember(mut e)
+        let models: [u64;4] = [11,1,0,3]
+        let gains: [f32;4] = [2.3,3.5,4.0,3.7]
+        let i = (k-330).to_u64()
+        set_head(mut e,models[i])
+        update_editor(mut e,9,gains[i])
+        update_editor(mut e,18,if i == 3 { 1.0 } else { 0.0 })
+        update_editor(mut e,7,1.0)
+    } else if k == 350 {
+        remember(mut e)
+        for i in 37..46u64 { update_editor(mut e,i,0.0) }
+    } else if k == 351 || k == 352 { remember(mut e); route_pedal(mut e,if k == 351 { 24 } else { 25 }) }
+    else if k == 360 { e.drawer = !e.drawer }
+    else if k == 365 && e.rail > 0 { e.rail -= 1 }
+    else if k == 366 { e.rail = std.num.min(e.rail+1,visible_limit(e)) }
+    else if k >= 370 && k <= 372 { e.scroll = if k == 370 { 0 } else if k == 371 { 6 } else { 9 } }
+    else if k >= 400 && k < 650 { e.popup = k; e.start = 0 }
+    else if k >= 700 && k < 712 { remember(mut e); update_editor(mut e,173,(k-700).to_f32()) }
+    else if k >= 900 && k < 930 { remember(mut e); order_pedal(mut e,(k-900).to_u64(),-1,false) }
+    else if k >= 1000 { popup_action(mut e,k) }
+}
+priv fn finish_drag(mut e: Editor,k: i32,over: i32) needs { HostUI } {
+    if k >= 320 && k < 325 {
+        let src = (k-320).to_u64()+244
+        let v = e.values[src]
+        if over >= 320 && over < 325 && k != over {
+            remember(mut e)
+            let dest = (over-320).to_u64()+244
+            let w = e.values[dest]
+            update_editor(mut e,dest,v)
+            update_editor(mut e,src,w)
+        } else if v >= 1.0 { e.page = v.to_u64()-1 }
+    }
+    if k < 800 || k >= 880 { return }
+    let catalog = k >= 850
+    let p = if catalog { (k-850).to_u64() } else { step_index(e,64+(k-800).to_u64()) }
+    if catalog && over == k {
+        remember(mut e)
+        let dest = if slot_of(e,p) >= 0 { -1i32 } else { 30i32 }
+        order_pedal(mut e,p,dest,false)
+        return
+    }
+    if e.y < 114.0 || e.y >= 720.0 || (e.drawer && e.x >= 978.0) { return }
+    let pitch = if e.drawer { 231.5f64 } else { 245.6f64 }
+    let dest = std.f64.floor((e.x-26.0)/pitch+e.slide).to_i32()
+    if dest < 0 { return }
+    let was = slot_of(e,p)
+    if dest == was { return }
+    remember(mut e)
+    let n = board_size(e).to_i32()
+    let target = if was >= 0 && dest > was { dest+1 } else { dest }
+    let replace = catalog && was < 0 && std.f64.abs(e.x-26.0-pitch*(dest.to_f64()-e.slide+0.5)) < pitch*0.32
+    order_pedal(mut e,p,if target >= n { 30 } else { target },replace)
+}
+priv fn wheel(mut e: Editor,k: i32,d: i32) needs { HostUI } {
+    if e.popup == 300 { e.start = std.num.max(0i32,e.start.to_i32()+3*d).to_u64() }
+    else if e.popup >= 400 && e.popup < 650 { e.start = std.num.max(0i32,e.start.to_i32()+3*d).to_u64() }
+    else if k >= 300 && k <= 302 { advance(mut e,d,false) }
+    else if k >= 0 && k < 250 {
+        remember(mut e)
+        let i = k.to_u64()
+        let next = e.values[i]-d.to_f32()*UI_STEPS[i]
+        update_editor(mut e,i,next)
+    } else if e.page == 0 && e.popup < 0 {
+        if e.drawer && e.x >= 978.0 { e.scroll = std.num.clamp(e.scroll.to_i32()+d,0i32,9i32).to_u64() }
+        else { e.rail = std.num.clamp(e.rail.to_i32()+d,0i32,visible_limit(e).to_i32()).to_u64() }
+    }
+    e.dirty = true
+}
+priv fn mouse_editor(mut e: Editor,kind: u32) needs { std.Unsafe, HostUI } {
+    let pos = std.ffi.Ptr.from_raw<i32>(e.event+64)
+    e.x = pos.read_at(0).to_f64()*1280.0/e.width.to_f64()
+    e.y = pos.read_at(1).to_f64()*760.0/e.height.to_f64()
+    let k = locate(e)
+    let drag = e.drag
+    if e.hover != k { e.hover = k; e.dirty = true }
+    if kind == 5 {
+        finish_drag(mut e,drag,k)
+        e.drag = -1
+        e.dirty = true
+        return
+    }
+    if kind == 6 {
+        if drag >= 0 { e.dirty = true }
+        if drag >= 0 && drag < 250 {
+            let i = drag.to_u64()
+            let fine = (int_at(e.event+80)&1u32) != 0
+            let delta = (e.down_y-e.y).to_f32()*(MAX[i]-MIN[i])/(if fine { 1600.0f32 } else { 160.0f32 })
+            update_editor(mut e,i,e.drag_value+delta)
+        } else if drag == 340 || drag == 341 { move_mic(mut e,(drag-340).to_u64()) }
+        else if drag == 1010 { e.start = std.num.max(0i32,((e.y-177.0)*e.travel/416.0).to_i32()).to_u64() }
+        return
+    }
+    let button = int_at(e.event+84)
+    if button >= 4 && button <= 7 { wheel(mut e,k,if button == 4 || button == 6 { -1 } else { 1 }); return }
+    if k < 0 { e.popup = -1; e.dirty = true; return }
+    e.down_x = e.x
+    e.down_y = e.y
+    if k < 250 {
+        remember(mut e)
+        let id = k.to_u64()
+        if button == 3 { update_editor(mut e,id,DEFAULT[id]); return }
+        if switch_control(id) { toggle_port(mut e,id); return }
+        if k >= 37 && k <= 45 { update_editor(mut e,id,((255.0-e.y)/6.65).to_f32()) }
+        e.drag = k
+        e.drag_value = e.values[id]
+    } else if (k >= 800 && k < 880) || (k >= 320 && k < 325) || k == 1010 { e.drag = k }
+    else if k == 340 || k == 341 { remember(mut e); e.drag = k; e.selected = (k-340).to_u64() }
+    else { handle_action(mut e,k,get64(e.event+56)) }
+}

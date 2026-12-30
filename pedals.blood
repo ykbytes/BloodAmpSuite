@@ -1,0 +1,405 @@
+namespace bloodampsuite
+
+// Each pedal has its own phase, filter history and valid-sample count.
+// Rings at 209000 and above are allocated once by the host.
+priv fn pedal_state(id: u64) -> u64 {
+    if id < 12 { 34000+id*64 } else { 207500+(id-12)*64 }
+}
+
+// Normalised autocorrelation at 6300 Hz. A mirrored ring makes the inner
+// loop contiguous. Refine the earliest reliable peak between sample lags.
+priv fn guitar_period(s: [f32], end: u64, window: u64) -> f32 {
+    let energy = 0.0f32
+    for j in 0..window { energy += s[end-j]*s[end-j] }
+    if energy < 0.0000001 { return 0.0 }
+    let prev = 0.0f32
+    let peak = 0.0f32
+    let delayed = energy
+    for lag in 1..102u64 {
+        delayed += s[end-lag-window+1]*s[end-lag-window+1]-s[end-lag+1]*s[end-lag+1]
+        let vec = spread(0.0)
+        for j in 0..(window/8) {
+            let at = end-7-j*8
+            vec = std.simd.f32x8.fma(load8(s,at),load8(s,at-lag),vec)
+        }
+        let dot = std.simd.f32x8.reduce_add(vec)
+        for j in (window/8*8)..window { dot += s[end-j]*s[end-j-lag] }
+        let score = 2.0*dot/(energy+delayed+0.00000000001)
+        if lag >= 5 && peak > 0.835 && peak >= score && peak > prev {
+            let frac = (score-prev)*0.5/(2.0*peak-prev-score+0.00000001)
+            return 7.0*((lag-1).to_f32()+frac)
+        }
+        prev = peak
+        peak = score
+    }
+    0.0
+}
+
+priv fn track_string(mut s: [f32], slot: u64, base: u64, x: f32) {
+    // On insertion the mirrored history must not contain a previous take.
+    if s[slot+4] == 0.0 && s[slot] == 0.0 {
+        for j in 0..512u64 { s[base+j] = 0.0 }
+    }
+    let fast = envelope(mut s,slot+10,x,0.12,0.0032)
+    let slow = pole(mut s,slot+11,fast,0.001)
+    if fast > 1.75*slow+0.0003 { s[slot+12] = 900.0 }
+    s[slot+12] = std.num.max(0.0f32,s[slot+12]-1.0)
+    let lp = pole(mut s,slot+1,x,0.26)
+    let sample = pole(mut s,slot+2,lp,0.26)
+    s[slot] += 1.0
+    if s[slot] < 7.0 { return }
+    s[slot] = 0.0
+    let pos = s[slot+3].to_u64()
+    s[base+pos] = sample
+    s[base+pos+256] = sample
+    s[slot+3] = ((pos+1)%256).to_f32()
+    s[slot+4] = std.num.min(256.0f32,s[slot+4]+1.0)
+    if pos%16 != 0 || s[slot+4] < 80.0 { return }
+    let period = guitar_period(s,base+pos+256,if s[slot+12] > 0.0 { 53u64 } else { 84u64 })
+    if period < 28.0 || period > 700.0 || period/7.0+53.0 > s[slot+4] {
+        s[slot+6] += 1.0
+        if s[slot+6] > 9.0 { s[slot+5] = 0.0; s[slot+7] = 0.0 }
+        return
+    }
+    let midi = 69.0+12.0*std.f32.log2(44100.0/(440.0*period))
+    let jump = std.f32.abs(midi-s[slot+8])
+    if jump > 5.0 && s[slot+5] > 0.0 && std.f32.abs(midi-s[slot+9]) > 0.45 {
+        s[slot+9] = midi
+        return
+    }
+    // A semitone hammer-on is spread across several correlation windows.
+    // Measure the change over 12.7 ms and latch the destination once stable.
+    // Gradual slides, vibrato and bends keep the original fret offset.
+    let old = s[slot+26]
+    for j in 26..30u64 { s[slot+j] = s[slot+j+1] }
+    s[slot+30] = midi
+    if (old > 0.0 && std.f32.abs(midi-old) > 0.57) || jump > 0.46 ||
+        s[slot+6] >= 3.0 || (s[slot+12] > 0.0 && std.f32.abs(midi-s[slot+7]) > 0.61) {
+        s[slot+31] = 6.0
+    }
+    if s[slot+7] == 0.0 || (s[slot+31] > 0.0 && jump < 0.18) {
+        s[slot+7] = std.f32.floor(midi+0.5)
+    }
+    s[slot+31] = std.num.max(0.0f32,s[slot+31]-1.0)
+    s[slot+5] = period
+    s[slot+6] = 0.0
+    s[slot+8] = midi
+    s[slot+9] = midi
+}
+
+
+priv fn cubic_read(s: [f32], base: u64, pos: u64, delay: f32) -> f32 {
+    let whole = delay.to_u64()
+    let frac = delay-whole.to_f32()
+    let k = pos+4096-whole
+    let a = s[base+(k+1)%4096]
+    let b = s[base+k%4096]
+    let c = s[base+(k-1)%4096]
+    let d = s[base+(k-2)%4096]
+    b+0.5*frac*(c-a+frac*(2.0*a-5.0*b+4.0*c-d+frac*(3.0*(b-c)+d-a)))
+}
+
+// Minimise waveform mismatch across the two read heads near one period.
+priv fn splice_period(s: [f32], pos: u64, delay: f32, jump: f32) -> f32 {
+    let sign = if jump < 0.0 { -1.0f32 } else { 1.0f32 }
+    let period = std.f32.abs(jump)
+    let radius = std.num.clamp(period*0.024,2.0f32,17.0f32).to_u64()
+    let best = jump
+    let cost = 0.2f32
+    let head = 211000u64
+    let k = pos+8192-delay.to_u64()
+    for i in 0..(2*radius+1) {
+        let span = std.f32.floor(period+0.5)+i.to_f32()-radius.to_f32()
+        let other = delay+sign*span
+        if other >= 2.0 {
+            let at = pos+8192-other.to_u64()
+            let diff = 0.0f32
+            let energy = 0.0000000001f32
+            for j in 0..32u64 {
+                let a = s[head+(k-j*5)%4096]
+                let b = s[head+(at-j*5)%4096]
+                diff += (a-b)*(a-b)
+                energy += a*a+b*b
+            }
+            if diff < cost*energy {
+                cost = diff/energy
+                best = sign*span
+            }
+        }
+    }
+    if std.f32.abs(best-jump) <= 1.0 { jump } else { best }
+}
+
+// Pitch-synchronous splice. Keep the read pointer moving continuously and
+// crossfade a single estimated period when the delay approaches a boundary.
+priv fn fret_shift(mut s: [f32], slot: u64, x: f32, scale: f32, root: f32, glide: f32, correction: f32) -> f32 {
+    track_string(mut s,slot,209000,x)
+    let period = s[slot+5]
+    let note = s[slot+7]
+    if s[slot] == 0.0 && s[slot+3].to_u64()%16 == 1 {
+        let target = 0.0f32
+        if period > 0.0 {
+            let offset = fret_offset(scale.to_u64(),(note.to_u64()+12-root.to_u64())%12)
+            let error = note-s[slot+8]
+            // Filter intonation residuals separately from fret changes.
+            if note != s[slot+32] {
+                s[slot+33] = error
+                s[slot+32] = note
+                s[slot+34] = 0.0
+            }
+            let residual = pole(mut s,slot+33,error,0.175)
+            let magnitude = std.f32.abs(residual)
+            let dead = std.num.clamp((magnitude-0.02)*20.0,0.0f32,1.0f32)
+            let protect = std.num.clamp((0.3-std.f32.abs(error))*10.0,0.0f32,1.0f32)
+            s[slot+34] = std.num.min(1.0f32,s[slot+34]+0.14)
+            target = offset+100.0*residual*correction*protect*dead*dead*(3.0-2.0*dead)*s[slot+34]
+            if offset == 0.0 && std.f32.abs(target) < 0.7 { target = 0.0 }
+        }
+        s[slot+13] = 1.0-std.f32.exp(target*0.00057762265)
+    }
+    let delta = pole(mut s,slot+14,s[slot+13],1.0/(44.1*glide))
+    let pos = s[slot+15].to_u64()
+    s[211000+pos] = x
+    s[slot+15] = ((pos+1)%4096).to_f32()
+    s[slot+16] = std.num.min(4096.0f32,s[slot+16]+1.0)
+    // Hold a coherent tap when the correction crosses zero during vibrato.
+    let locked = period > 0.0 && s[slot+17] > 0.5 && s[slot+34] > 0.28
+    let active = if (std.f32.abs(s[slot+13]) > 0.00012 || locked) && s[slot+16] > period+20.0 { 1.0f32 } else { 0.0f32 }
+    let mix = pole(mut s,slot+17,active,0.013)
+    if mix < 0.0001 { s[slot+18] = 0.0; s[slot+19] = 0.0; s[slot+20] = 0.0; return x }
+    let span = std.num.max(36.0f32,period)
+    if s[slot+18] == 0.0 { s[slot+18] = if delta < 0.0 { span+3.0f32 } else { 3.0f32 } }
+    let delay = std.num.clamp(s[slot+18]+delta,2.0f32,2000.0f32)
+    let y = cubic_read(s,211000,pos,delay)
+    s[slot+18] = delay
+    if s[slot+19] == 0.0 {
+        let duration = std.num.min(264.0f32,1.6*span)
+        if delta < 0.0 && delay < 3.0-(duration+4.0)*delta { s[slot+19] = span }
+        if delta > 0.0 && delay > span+3.0 { s[slot+19] = -span }
+        if s[slot+19] != 0.0 {
+            s[slot+35] = 1.0/duration
+            if s[slot+16] > delay+span+200.0 {
+                s[slot+19] = splice_period(s,pos,delay,s[slot+19])
+            }
+        }
+    }
+    if s[slot+19] != 0.0 {
+        let next = std.num.clamp(delay+s[slot+19],2.0f32,2100.0f32)
+        let f = std.num.min(1.0f32,s[slot+20]+s[slot+35])
+        s[slot+20] = f
+        y = blend(y,cubic_read(s,211000,pos,next),f*f*(3.0-2.0*f))
+        if f >= 1.0 { s[slot+18] = next; s[slot+19] = 0.0; s[slot+20] = 0.0 }
+    }
+    blend(x,y,mix)
+}
+
+// Two half-window-offset read heads, complementary Hann envelopes.
+priv fn pitch_pair(mut s: [f32], slot: u64, base: u64, x: f32, ratio: f32, grain: f32) -> f32 {
+    let pos = s[slot].to_u64()
+    s[base+pos] = x
+    s[slot] = ((pos+1)%4096).to_f32()
+    s[slot+1] = std.num.min(4096.0f32,s[slot+1]+1.0)
+    let phase = s[slot+2]+(1.0-ratio)/grain
+    phase -= std.f32.floor(phase)
+    s[slot+2] = phase
+    let other = if phase < 0.5 { phase+0.5 } else { phase-0.5 }
+    let da = 3.0+phase*grain
+    let dbb = 3.0+other*grain
+    let a = if s[slot+1] > da+2.0 { cubic_read(s,base,pos,da) } else { 0.0f32 }
+    let b = if s[slot+1] > dbb+2.0 { cubic_read(s,base,pos,dbb) } else { 0.0f32 }
+    blend(b,a,0.5-0.5*std.f32.cos(6.2831853*phase))
+}
+
+priv fn reverse_tap(mut s: [f32], slot: u64, x: f32, length: f32, feedback: f32, tone: f32) -> f32 {
+    let pos = s[slot].to_u64()
+    let age = s[slot+1]
+    let phase = s[slot+2]+1.0/length
+    phase -= std.f32.floor(phase)
+    s[slot+2] = phase
+    let other = if phase < 0.5 { phase+0.5 } else { phase-0.5 }
+    let da = 2.0*length*phase+2.0
+    let dbb = 2.0*length*other+2.0
+    let first = if age >= da { tap_read(s,225000,79000,pos,da) } else { 0.0f32 }
+    let next = if age >= dbb { tap_read(s,225000,79000,pos,dbb) } else { 0.0f32 }
+    let sample = blend(next,first,0.5-0.5*std.f32.cos(6.2831853*phase))
+    let wet = pole(mut s,slot+3,sample,0.08+0.87*tone)
+    s[225000+pos] = x+0.88*feedback*soften(wet)
+    s[slot] = ((pos+1)%79000).to_f32()
+    s[slot+1] = std.num.min(79000.0f32,age+1.0)
+    wet
+}
+
+// Inharmonic delay lengths, cascaded allpasses and frequency-dependent loss.
+priv fn spring_tank(mut s: [f32], slot: u64, x: f32, decay: f32, drip: f32, tone: f32, side: f32) -> f32 {
+    let pos = s[slot].to_u64()
+    let age = s[slot+1]
+    let sum = 0.0f32
+    for i in 0..3u64 {
+        let delay = 1373.0+461.7*i.to_f32()+side*(9.0+7.0*i.to_f32())
+        let base = 350000+i*3072
+        let z = if age >= delay { tap_read(s,base,3072,pos,delay) } else { 0.0f32 }
+        let k = slot+2+10*i
+        for j in 0..8u64 {
+            let g = 0.34+drip*0.52-0.03*j.to_f32()
+            let t = s[k+j]-g*z
+            s[k+j] = z+g*t
+            z = t
+        }
+        let dark = pole(mut s,k+8,z,0.13+0.72*tone)
+        let ac = dark-pole(mut s,k+9,dark,0.018)
+        s[base+pos] = x+ac*(0.37+0.585*decay)
+        sum += ac
+    }
+    s[slot] = ((pos+1)%3072).to_f32()
+    s[slot+1] = std.num.min(3072.0f32,age+1.0)
+    sum*0.55
+}
+
+priv fn plate_diffuse(mut s: [f32], slot: u64, x: f32, side: f32) -> f32 {
+    let lengths: [u64;4] = [137,277,419,643]
+    let z = x
+    for j in 0..4u64 {
+        let len = lengths[j]+(side*13.0).to_u64()
+        let at = slot+j
+        let pos = s[at].to_u64()
+        let index = 376000+j*800+pos
+        let tap = if s[slot+4] >= len.to_f32() { s[index] } else { 0.0f32 }
+        let t = tap-0.68*z
+        s[index] = z+0.68*t
+        s[at] = ((pos+1)%len).to_f32()
+        z = t
+    }
+    s[slot+4] = std.num.min(800.0f32,s[slot+4]+1.0)
+    z
+}
+
+priv fn extended_stomp(mut s: [f32], x: f32, pedal: u64, p: [f32], side: f32) -> f32 {
+    let slot = pedal_state(pedal)
+    let at = 124+pedal*4
+    let a = p[at]
+    let b = p[at+1]
+    let c = p[at+2]
+    let d = p[at+3]
+    if pedal == 24 {
+        let level = envelope(mut s,slot,x,0.82,0.004)
+        let threshold = s[33124]*(if s[slot+1] > 0.0 { 0.62f32 } else { 1.0f32 })
+        if level >= threshold { s[slot+1] = 1.0+44.1*c }
+        else { s[slot+1] = std.num.max(0.0f32,s[slot+1]-1.0) }
+        let open = s[slot+1] > 0.0
+        let ms = if open { b } else { d }
+        let gain = pole(mut s,slot+2,if open { 1.0f32 } else { 0.0f32 },1.0/(44.1*ms))
+        return x*gain
+    }
+    // Event analysis taps the unprocessed host input. No audio coloration.
+    if pedal == 25 { return x }
+    if pedal == 26 {
+        let ratio = std.f32.exp((a+0.01*b)*0.057762265)
+        if ratio == 1.0 { return x }
+        return blend(x,pitch_pair(mut s,slot,405000,x,ratio,c*44.1),d)
+    }
+    if pedal == 27 {
+        let first = pitch_pair(mut s,slot,410000,x,std.f32.exp(a*0.057762265),1664.0)
+        let second = pitch_pair(mut s,slot+4,415000,x,std.f32.exp(b*0.057762265),1912.0)
+        return blend(x,blend(first,second,c),d)
+    }
+    if pedal == 28 {
+        let detune = a*0.00057762265
+        let up = pitch_pair(mut s,slot,420000,x,std.f32.exp(detune),44.1*c)
+        let down = pitch_pair(mut s,slot+4,425000,x,std.f32.exp(-detune),44.1*c)
+        return blend(x,blend(up,down,0.5+(side-0.5)*b),d)
+    }
+    if pedal == 29 {
+        let sweep = pole(mut s,slot+5,c,0.003)
+        let ratio = std.f32.exp(blend(a,b,sweep)*0.057762265)
+        let filtered = pole(mut s,slot+6,x,std.num.min(0.99f32,1.0/ratio))
+        let wet = pitch_pair(mut s,slot,430000,filtered,ratio,1450.0)
+        return blend(x,wet,d)
+    }
+    if pedal == 12 { return fret_shift(mut s,slot,x,a,b,c,d) }
+    if pedal == 13 {
+        if a == 0.0 && b == 0.0 { return x }
+        let ratio = std.f32.exp((a+0.01*b)*0.057762265)
+        let filtered = pole(mut s,slot+5,x,0.73)
+        let source = if ratio > 1.0 { filtered } else { x }
+        return blend(x,pitch_pair(mut s,slot,215100,source,ratio,c*44.1),d)
+    }
+    if pedal == 14 {
+        track_string(mut s,slot,210000,x)
+        let freq = 44100.0/std.num.max(s[slot+5],32.0f32)
+        let amplitude = pole(mut s,slot+21,if s[slot+5] > 0.0 { s[slot+10] } else { 0.0f32 },0.012)
+        let hz = pole(mut s,slot+22,freq,0.012)*std.f32.pow(2.0f32,c)
+        let sine = osc(mut s,slot+23,hz,0.0)
+        let wave = blend(sine,soften(6.0*sine),a)
+        let cutoff = 0.025+0.84*b*b
+        let y = pole(mut s,slot+24,wave*amplitude,cutoff)
+        return blend(x,pole(mut s,slot+25,y,cutoff),d)
+    }
+    if pedal == 15 {
+        let sub = pitch_pair(mut s,slot,219300,x,0.5,1792.0)
+        let high = std.f32.abs(x)
+        let upper = high-pole(mut s,slot+6,high,0.012)
+        return d*x+pole(mut s,slot+7,a*sub+1.45*b*upper,0.075+0.85*c)
+    }
+    if pedal == 16 {
+        let sweep = osc(mut s,slot,b,side*0.25)
+        let carrier = osc(mut s,slot+1,a*(1.0+c*sweep),0.0)
+        return blend(x,x*carrier*1.35,d)
+    }
+    if pedal == 17 {
+        if s[slot] <= 0.0 {
+            let steps = std.f32.pow(2.0f32,a-1.0)
+            s[slot+1] = std.f32.floor(x*steps+0.5)/steps
+            s[slot] = b
+        }
+        s[slot] -= 1.0
+        return blend(x,pole(mut s,slot+2,s[slot+1],0.04+0.91*c*c),d)
+    }
+    if pedal == 18 {
+        let wet = reverse_tap(mut s,slot,x,a*44.1,b,c)
+        return x*(1.0-0.45*d)+wet*d
+    }
+    if pedal == 19 {
+        let wow = osc(mut s,slot+6,0.67,side*0.18)
+        let flutter = osc(mut s,slot+7,6.41,side*0.31)
+        let time = a*44.1+c*(wow*41.0+flutter*6.0)
+        let pos = s[slot].to_u64()
+        if s[slot+1] == 0.0 { s[slot+1] = time }
+        let tap = pole(mut s,slot+1,time,0.001)
+        let z = if s[slot+2] >= tap { tap_read(s,305000,44000,pos,tap) } else { 0.0f32 }
+        let tape = pole(mut s,slot+3,z,0.40)
+        let ac = tape-pole(mut s,slot+4,tape,0.015)
+        s[305000+pos] = soften((x+ac*b*0.96)*2.8)/2.8
+        s[slot] = ((pos+1)%44000).to_f32()
+        s[slot+2] = std.num.min(44000.0f32,s[slot+2]+1.0)
+        return x*(1.0-0.24*d)+ac*d
+    }
+    if pedal == 20 { return x*(1.0-0.30*d)+d*spring_tank(mut s,slot,x,a,b,c,side) }
+    if pedal == 21 {
+        let diffuse = plate_diffuse(mut s,slot+12,x,side)
+        let wet = hall(mut s,slot,360000,diffuse,a,b*0.84,c*44.1,1.0,side)
+        return x*(1.0-0.3*d)+d*(wet-0.68*diffuse)
+    }
+    if pedal == 22 {
+        let wave = osc(mut s,slot,a,side*0.24)
+        let shape = blend(wave,soften(wave*5.0),c)
+        let pos = s[slot+1].to_u64()
+        let time = 176.0+150.0*b*shape
+        s[380000+pos] = x
+        let wet = if s[slot+2] >= time { tap_read(s,380000,1024,pos,time) } else { 0.0f32 }
+        s[slot+1] = ((pos+1)%1024).to_f32()
+        s[slot+2] = std.num.min(1024.0f32,s[slot+2]+1.0)
+        return blend(x,wet,d)
+    }
+    // Capture one slice, repeat for a selectable number of cycles.
+    if s[slot+2] == 0.0 && x == 0.0 { return x }
+    let length = (44.1*a).to_u64()
+    if s[slot+2] != a { s[slot] = 0.0; s[slot+1] = 0.0; s[slot+2] = a }
+    let pos = s[slot].to_u64()
+    if s[slot+1] == 0.0 { s[382000+pos] = x }
+    let edge = std.num.min(pos.to_f32(),length.to_f32()*c-pos.to_f32())
+    let fade = std.num.clamp(edge/84.0,0.0f32,1.0f32)
+    let looped = s[382000+pos]*fade
+    s[slot] = ((pos+1)%length).to_f32()
+    if pos+1 >= length { s[slot+1] = ((s[slot+1].to_u64()+1)%b.to_u64()).to_f32() }
+    blend(x,looped,d)
+}

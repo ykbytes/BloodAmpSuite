@@ -1,0 +1,403 @@
+namespace bloodampsuite
+
+// Vector artwork, rendered only when the editor changes.
+extern service Draw {
+    fn png(@ptr path: [u8]) -> u64 = "cairo_image_surface_create_from_png"
+    fn image_width(surface: u64) -> i32 = "cairo_image_surface_get_width"
+    fn image_height(surface: u64) -> i32 = "cairo_image_surface_get_height"
+    fn source(c: u64, surface: u64, x: f64, y: f64) = "cairo_set_source_surface"
+    fn save(c: u64) = "cairo_save"
+    fn restore(c: u64) = "cairo_restore"
+    fn translate(c: u64,x: f64,y: f64) = "cairo_translate"
+    fn rotate(c: u64,angle: f64) = "cairo_rotate"
+    fn scale(c: u64,x: f64,y: f64) = "cairo_scale"
+    fn clip(c: u64) = "cairo_clip"
+    fn alpha(c: u64,opacity: f64) = "cairo_paint_with_alpha"
+    fn resize(surface: u64, w: i32, h: i32) = "cairo_xlib_surface_set_size"
+    fn screen(d: u64) -> i32 = "XDefaultScreen"
+    fn visual(d: u64, screen: i32) -> u64 = "XDefaultVisual"
+    fn surface(d: u64, w: u64, visual: u64, width: i32, height: i32) -> u64 = "cairo_xlib_surface_create"
+    fn release(s: u64) = "cairo_surface_destroy"
+    fn create(s: u64) -> u64 = "cairo_create"
+    fn destroy(c: u64) = "cairo_destroy"
+    fn rgb(c: u64, r: f64, g: f64, b: f64) = "cairo_set_source_rgb"
+    fn box(c: u64, x: f64, y: f64, w: f64, h: f64) = "cairo_rectangle"
+    fn arc(c: u64, x: f64, y: f64, r: f64, a: f64, b: f64) = "cairo_arc"
+    fn fill(c: u64) = "cairo_fill"
+    fn start(c: u64, x: f64, y: f64) = "cairo_move_to"
+    fn end_line(c: u64, x: f64, y: f64) = "cairo_line_to"
+    fn width(c: u64, w: f64) = "cairo_set_line_width"
+    fn stroke(c: u64) = "cairo_stroke"
+    fn begin(c: u64) = "cairo_push_group"
+    fn finish(c: u64) = "cairo_pop_group_to_source"
+    fn paint(c: u64) = "cairo_paint"
+    fn font(c: u64, family: std.ffi.CStr, slant: i32, weight: i32) = "cairo_select_font_face"
+    fn size(c: u64, size: f64) = "cairo_set_font_size"
+    fn new_path(c: u64) = "cairo_new_path"
+    fn show(c: u64, @ptr data: [u8]) = "cairo_show_text"
+    fn measure(c: u64, @ptr data: [u8], @ptr mut extents: [f64]) = "cairo_text_extents"
+}
+
+priv const WHITE: u64 = 0xeee9df
+priv const MUTED: u64 = 0xa39fa2
+priv const RED: u64 = 0xf55c4d
+priv const GOLD: u64 = 0xffc079
+priv const MINT: u64 = 0x69d8ba
+priv const BLUE: u64 = 0x9dbaff
+priv const ACCENT: [u64;4] = [RED,MINT,GOLD,BLUE]
+
+priv fn ink(c: u64, col: u64) needs { Draw } {
+    Draw.rgb(c,(col>>16u64).to_f64()/255.0,((col>>8u64)&255u64).to_f64()/255.0,(col&255u64).to_f64()/255.0)
+}
+priv fn box(c: u64,x: f64,y: f64,w: f64,h: f64,col: u64) needs { Draw } {
+    ink(c,col)
+    Draw.box(c,x,y,w,h)
+    Draw.fill(c)
+}
+priv fn disc(c: u64,x: f64,y: f64,r: f64,col: u64) needs { Draw } {
+    ink(c,col)
+    Draw.arc(c,x,y,r,0.0,6.284)
+    Draw.fill(c)
+}
+priv fn line(c: u64,x: f64,y: f64,u: f64,v: f64,width: f64,col: u64) needs { Draw } {
+    ink(c,col)
+    Draw.width(c,width)
+    Draw.start(c,x,y)
+    Draw.end_line(c,u,v)
+    Draw.stroke(c)
+}
+priv fn title(c: u64,x: f64,y: f64,w: f64,size: f64,name: str,col: u64) needs { Draw } {
+    if name.len() >= 128 { return }
+    let bytes: [u8;128] = [0;128]
+    for i in 0..name.len() { bytes[i] = name.byte(i) }
+    Draw.size(c,size)
+    let ext: [f64;6] = [0.0;6]
+    Draw.measure(c,bytes,mut ext)
+    let width = ext[4]
+    if width > w && w > 0.0 { Draw.size(c,size*w/width); width = w }
+    ink(c,col)
+    Draw.start(c,x+(w-width)*0.5,y)
+    Draw.show(c,bytes)
+    Draw.new_path(c)
+}
+
+priv const ART: [str;91] = [
+    "/assets/head0.png",
+    "/assets/head1.png",
+    "/assets/head2.png",
+    "/assets/head3.png",
+    "/assets/head4.png",
+    "/assets/head5.png",
+    "/assets/head6.png",
+    "/assets/head7.png",
+    "/assets/head8.png",
+    "/assets/head9.png",
+    "/assets/head10.png",
+    "/assets/head11.png",
+    "/assets/head12.png",
+    "/assets/head13.png",
+    "/assets/pedal0.png",
+    "/assets/pedal1.png",
+    "/assets/pedal2.png",
+    "/assets/pedal3.png",
+    "/assets/pedal4.png",
+    "/assets/pedal5.png",
+    "/assets/pedal6.png",
+    "/assets/pedal7.png",
+    "/assets/pedal8.png",
+    "/assets/pedal9.png",
+    "/assets/pedal10.png",
+    "/assets/pedal11.png",
+    "/assets/pedal12.png",
+    "/assets/pedal13.png",
+    "/assets/pedal14.png",
+    "/assets/pedal15.png",
+    "/assets/pedal16.png",
+    "/assets/pedal17.png",
+    "/assets/pedal18.png",
+    "/assets/pedal19.png",
+    "/assets/pedal20.png",
+    "/assets/pedal21.png",
+    "/assets/pedal22.png",
+    "/assets/pedal23.png",
+    "/assets/pedal24.png",
+    "/assets/pedal25.png",
+    "/assets/pedal26.png",
+    "/assets/pedal27.png",
+    "/assets/pedal28.png",
+    "/assets/pedal29.png",
+    "/assets/pedal30.png",
+    "/assets/pedal31.png",
+    "/assets/pedal32.png",
+    "/assets/pedal33.png",
+    "/assets/pedal34.png",
+    "/assets/pedal35.png",
+    "/assets/pedal36.png",
+    "/assets/pedal37.png",
+    "/assets/pedal38.png",
+    "/assets/pedal39.png",
+    "/assets/pedal40.png",
+    "/assets/pedal41.png",
+    "/assets/pedal42.png",
+    "/assets/pedal43.png",
+    "/assets/pedal44.png",
+    "/assets/pedal45.png",
+    "/assets/pedal46.png",
+    "/assets/pedal47.png",
+    "/assets/pedal48.png",
+    "/assets/pedal49.png",
+    "/assets/pedal50.png",
+    "/assets/pedal51.png",
+    "/assets/pedal52.png",
+    "/assets/pedal53.png",
+    "/assets/pedal54.png",
+    "/assets/pedal55.png",
+    "/assets/pedal56.png",
+    "/assets/pedal57.png",
+    "/assets/pedal58.png",
+    "/assets/pedal59.png",
+    "/assets/wood0.png",
+    "/assets/wood1.png",
+    "/assets/rack0.png",
+    "/assets/rack1.png",
+    "/assets/cab.png",
+    "/assets/mic0.png",
+    "/assets/mic1.png",
+    "/assets/mic2.png",
+    "/assets/mic3.png",
+    "/assets/crest.png",
+    "/assets/dial.png",
+    "/assets/cord0.png",
+    "/assets/cord1.png",
+    "/assets/switch0.png",
+    "/assets/switch1.png",
+    "/assets/power0.png",
+    "/assets/power1.png",
+]
+priv const CATEGORY: [i32;160] = [4, 2, 4, 3, 3, 3, 3, 3, 3, 0, 0, 0, 1, 1, 1, 5, 5, 5, 5, 5, 0, 2, 4, 1, 3, 3, 1, 1, 3, 1, 3, 2, 0, 0, 1, 0, 4, 1, 1, 1, 1, 1, 1, 0, 1, 4, 1, 1, 3, 3, 1, 1, 3, 0, 2, 3, 1, 1, 3, 4, 3, 4, 1, 3, 0, 1, 1, 1, 0, 1, 4, 2, 0, 1, 4, 0, 4, 0, 1, 2, 2, 2, 1, 1, 1, 2, 2, 1, 0, 1, 1, 2, 0, 0, 1, 1, 2, 1, 1, 2, 1, 0, 1, 4, 1, 1, 2, 1, 0, 1, 2, 1, 0, 0, 2, 0, 0, 1, 1, 1, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]
+priv const PEDAL_COL: [u64;30] = [0x68c3b0, 0xf15650, 0xff8d37, 0xc48cff, 0xf197ee, 0x6ad4e4, 0xffdfad, 0x86c384, 0xf3bf44, 0x6ca3ff, 0xda9abb, 0xdbc270, 0x76f2dc, 0xca97ed, 0xff8767, 0x97cb87, 0xec9ded, 0xf7cb56, 0x82c9ef, 0xffb354, 0x77debf, 0xf0d4ab, 0xff8087, 0xefe97b, 0x9fe5bc, 0x70e2ff, 0xe69865, 0xc5acff, 0x78efdc, 0xfb986a]
+
+priv fn asset(mut e: Editor, index: u64) -> u64 needs { Draw } {
+    if e.art[index] == 0 {
+        let path = std.Vec.new<u8>()
+        path.push_bytes(e.path)
+        path.push_bytes(ART[index])
+        path.push(0)
+        e.art[index] = Draw.png(path)
+    }
+    e.art[index]
+}
+
+priv fn layer(c: u64, img: u64,x: f64,y: f64,w: f64,h: f64,opacity: f64) needs { Draw } {
+    let a = Draw.image_width(img)
+    let b = Draw.image_height(img)
+    if a <= 0 || b <= 0 { return }
+    Draw.save(c)
+    Draw.translate(c,x,y)
+    Draw.scale(c,w/a.to_f64(),h/b.to_f64())
+    Draw.source(c,img,0.0,0.0)
+    Draw.alpha(c,opacity)
+    Draw.restore(c)
+}
+
+priv fn sprite(mut e: Editor,index: u64,x: f64,y: f64,w: f64,h: f64) needs { Draw } {
+    let c = e.gc
+    layer(c,asset(mut e,index),x,y,w,h,1.0)
+}
+priv fn rounded(c: u64,x: f64,y: f64,w: f64,h: f64,r: f64,col: u64) needs { Draw } {
+    ink(c,col)
+    Draw.arc(c,x+w-r,y+r,r,-1.571,0.0)
+    Draw.arc(c,x+w-r,y+h-r,r,0.0,1.571)
+    Draw.arc(c,x+r,y+h-r,r,1.571,3.142)
+    Draw.arc(c,x+r,y+r,r,3.142,4.713)
+    Draw.fill(c)
+}
+priv fn dim(c: u64,x: f64,y: f64,w: f64,h: f64,opacity: f64) needs { Draw } {
+    Draw.save(c)
+    Draw.box(c,x,y,w,h)
+    Draw.clip(c)
+    ink(c,0)
+    Draw.alpha(c,opacity)
+    Draw.restore(c)
+}
+priv fn hitbox(mut e: Editor,x: f64,y: f64,w: f64,h: f64,code: i32) {
+    e.hits.push(Hit { x,y,w,h,code })
+}
+priv fn button(mut e: Editor,x: f64,y: f64,w: f64,h: f64,label: str,active: bool,code: i32) needs { Draw } {
+    let c = e.gc
+    rounded(c,x,y,w,h,4.0,if active { 0xcc6754 } else { 0x48484c })
+    rounded(c,x+1.0,y+1.0,w-2.0,h-2.0,3.0,if active { 0x602921 } else { 0x28282d })
+    box(c,x+4.0,y+1.0,w-8.0,1.0,if active { 0x8e473c } else { 0x38383c })
+    title(c,x+5.0,y+h*0.5+4.5,w-10.0,13.0,label,if active { 0xffdbca } else { WHITE })
+    hitbox(mut e,x,y,w,h,code)
+}
+priv fn pointer(c: u64,x: f64,y: f64,r: f64,fraction: f64,color: u64) needs { Draw } {
+    let a = 2.42*(2.0*fraction-1.0)
+    let dx = r*std.f64.sin(a)
+    let dy = -r*std.f64.cos(a)
+    line(c,x+dx*0.36,y+dy*0.36,x+dx*0.97,y+dy*0.97,3.8,0x101010)
+    line(c,x+dx*0.36,y+dy*0.36,x+dx*0.97,y+dy*0.97,2.1,color)
+}
+priv fn dial(mut e: Editor,id: u64,x: f64,y: f64,r: f64,col: u64) needs { Draw } {
+    let u = (e.values[id]-MIN[id])/(MAX[id]-MIN[id])
+    pointer(e.gc,x,y,r,u.to_f64(),col)
+    hitbox(mut e,x-r-7.0,y-r-7.0,2.0*r+14.0,2.0*r+14.0,id.to_i32())
+}
+priv fn on(e: Editor,id: u64) -> bool { e.values[id] >= 0.5 }
+priv fn step_index(e: Editor,id: u64) -> u64 { std.f32.round(e.values[id]).to_u64() }
+priv fn slot_of(e: Editor,p: u64) -> i32 {
+    for i in 0..30u64 { if e.values[64+i] == p.to_f32() { return i.to_i32() } }
+    -1
+}
+priv fn board_size(e: Editor) -> u64 {
+    let n = 0u64
+    for i in 64..94u64 { if e.values[i] >= 0.0 { n += 1 } }
+    n
+}
+priv fn meter(c: u64,x: f64,y: f64,width: f64,h: f64,level: f32) needs { Draw } {
+    let n = std.f64.floor(width/4.0).to_u64()
+    let u = (1.0f32+std.f32.log10(std.num.max(0.0001f32,level))*20.0/54.0).to_f64()
+    for i in 0..n {
+        let a = i.to_f64()/n.to_f64()
+        let col = if a > 0.96 { RED } else if a > 0.84 { GOLD } else { MINT }
+        box(c,x+i.to_f64()*4.0,y,3.0,h,if u > a { col } else { 0x202929u64 })
+    }
+}
+priv fn bars(mut e: Editor) needs { Draw } {
+    let c = e.gc
+    box(c,0.0,0.0,1280.0,56.0,0x1d1d21)
+    sprite(mut e,83,10.0,7.0,43.0,43.0)
+    rounded(c,60.0,10.0,243.0,36.0,4.0,0x101013)
+    title(c,61.0,34.0,28.0,22.0,"‹",MUTED)
+    title(c,275.0,34.0,28.0,22.0,"›",MUTED)
+    let name = if e.preset == -2 { "Custom" } else if e.preset < 0 { "Studio Default" } else if e.preset >= 160 { e.saved[e.preset.to_u64()-160].name } else { BANK_NAMES[e.preset.to_u64()] }
+    let cut = 0u64
+    for i in 0..name.len() { if name.byte(i) == 47 && i+2 < name.len() { cut = i+2 } }
+    title(c,91.0,33.0,182.0,14.0,name[cut..name.len()],WHITE)
+    hitbox(mut e,60.0,10.0,30.0,36.0,301)
+    hitbox(mut e,90.0,10.0,184.0,36.0,300)
+    hitbox(mut e,274.0,10.0,29.0,36.0,302)
+    let b = e.compare
+    button(mut e,311.0,12.0,29.0,32.0,"A",!b,303)
+    button(mut e,341.0,12.0,29.0,32.0,"B",b,304)
+    let tabs: [str;4] = ["PEDALBOARD","AMP HEAD","CAB & MIC","RACK FX / EQ"]
+    let page = e.page
+    for i in 0..4u64 {
+        let x = 384.0+i.to_f64()*105.0
+        if page == i { box(c,x,0.0,105.0,56.0,0x392525); box(c,x+5.0,53.0,95.0,3.0,RED) }
+        title(c,x+6.0,33.0,93.0,13.0,tabs[i],if page == i { WHITE } else { MUTED })
+        hitbox(mut e,x,0.0,105.0,56.0,310+i.to_i32())
+    }
+    for i in 0..2u64 {
+        let x = 814.0+310.0*i.to_f64()
+        title(c,x,22.0,53.0,11.0,if i == 0 { "INPUT" } else { "OUTPUT" },MUTED)
+        meter(c,x,30.0,65.0,8.0,e.meters[i])
+        sprite(mut e,84,x+65.0,7.0,42.0,42.0)
+        dial(mut e,i,x+86.0,28.0,14.0,RED)
+    }
+    let gate = if slot_of(e,24) >= 0 { on(e,118) } else { on(e,4) }
+    let stereo = on(e,2)
+    let quality = display_value(3,e.values[3])
+    button(mut e,921.0,13.0,51.0,30.0,"GATE",gate,305)
+    button(mut e,977.0,13.0,64.0,30.0,if stereo { "STEREO" } else { "MONO" },false,2)
+    button(mut e,1046.0,13.0,42.0,30.0,quality,false,403)
+    title(c,1088.0,22.0,36.0,11.0,"CPU",MUTED)
+    let cpu = std.f32.round(e.meters[3]).to_i32()
+    title(c,1088.0,39.0,36.0,11.0,"${cpu}%",WHITE)
+    title(c,1234.0,36.0,42.0,24.0,"⚙",MUTED)
+    hitbox(mut e,1234.0,4.0,45.0,48.0,306)
+    box(c,0.0,56.0,1280.0,58.0,0x1b1b1f)
+    box(c,24.0,76.0,3.0,18.0,RED)
+    let headings: [str;4] = ["PEDALBOARD","AMPLIFIER","CAB & MIC","RACK FX / EQ"]
+    title(c,33.0,91.0,141.0,18.0,headings[page],WHITE)
+    box(c,0.0,720.0,1280.0,40.0,0x202023)
+    let click = on(e,61)
+    button(mut e,10.0,725.0,64.0,30.0,"TUNER",false,307)
+    button(mut e,79.0,725.0,108.0,30.0,"METRONOME",click,61)
+    button(mut e,192.0,725.0,44.0,30.0,"TAP",false,308)
+    let bpm = step_index(e,62)
+    title(c,240.0,745.0,71.0,13.0,"${bpm} BPM",GOLD)
+    hitbox(mut e,239.0,721.0,74.0,38.0,62)
+    let count = board_size(e)
+    let lit = 0u64
+    for i in 64..94u64 { if e.values[i] >= 0.0 && on(e,94+step_index(e,i)) { lit += 1 } }
+    title(c,318.0,745.0,29.0,12.0,"IN",MUTED)
+    title(c,1000.0,745.0,33.0,12.0,"OUT",MUTED)
+    box(c,346.0,739.0,653.0,2.0,0xbc6850)
+    let blocks: [str;5] = ["GATE","PEDALS","AMP","CAB","RACK"]
+    let index = 0u64
+    for i in 0..5u64 {
+        let k = step_index(e,244+i)
+        if k == 0 { continue }
+        let x = 353.0+index.to_f64()*160.0
+        let live = if k == 1 { lit > 0 } else if k == 2 { on(e,7) } else if k == 3 { on(e,19) } else { on(e,36)||on(e,46)||on(e,51)||on(e,56) }
+        rounded(c,x,727.0,150.0,26.0,4.0,0x73534a)
+        rounded(c,x+1.0,728.0,148.0,24.0,3.0,0x302e32)
+        disc(c,x+11.0,740.0,2.7,if live { RED } else { MUTED })
+        title(c,x+17.0,744.0,118.0,12.0,if k == 1 { "PEDALS ${lit}/${count}" } else { blocks[k] },if live { WHITE } else { MUTED })
+        hitbox(mut e,x,727.0,150.0,26.0,320+i.to_i32())
+        index += 1
+    }
+    button(mut e,1044.0,725.0,46.0,30.0,"Undo",false,309)
+    button(mut e,1095.0,725.0,46.0,30.0,"Redo",false,314)
+    button(mut e,1146.0,725.0,104.0,30.0,"MIDI LEARN",false,315)
+}
+
+priv fn amp_view(mut e: Editor) needs { Draw } {
+    let c = e.gc
+    let h = step_index(e,8)
+    let model = UI_HEADS[h]
+    button(mut e,188.0,67.0,211.0,36.0,"${model}    ▾",false,408)
+    title(c,752.0,90.0,85.0,12.0,"CHANNEL",MUTED)
+    let channels: [str;4] = ["Clean","Crunch","Suture","Carnage"]
+    let types: [u64;14] = [2,1,0,3,3,0,2,2,0,3,1,0,3,2]
+    for i in 0..4u64 {
+        button(mut e,842.0+105.0*i.to_f64(),67.0,99.0,36.0,channels[i],types[h] == i,330+i.to_i32())
+    }
+    sprite(mut e,h,0.0,114.0,1280.0,606.0)
+    let styles: [u64;14] = [1,2,0,0,1,1,2,3,2,3,1,1,1,0]
+    let col = if styles[h] == 1 { WHITE } else if styles[h] == 2 { 0x4b1f15u64 } else { 0xff6a44u64 }
+    for i in 0..8u64 { dial(mut e,9+i,264.7+i.to_f64()*109.4,493.2,29.0,col) }
+    for i in 0..2u64 {
+        let x = 117.3+63.2*i.to_f64()
+        if on(e,17+i) { sprite(mut e,88,x-32.0,442.0,64.0,78.0) }
+        hitbox(mut e,x-27.0,453.0,54.0,80.0,17+i.to_i32())
+    }
+    if !on(e,7) {
+        dim(c,81.0,224.0,1117.0,209.0,0.68)
+        sprite(mut e,89,1072.0,431.0,124.0,124.0)
+    }
+    hitbox(mut e,1094.0,452.0,80.0,85.0,7)
+    meter(c,266.0,679.0,253.0,14.0,e.meters[0])
+    meter(c,796.0,679.0,253.0,14.0,e.meters[1])
+}
+
+priv fn paint_editor(mut e: Editor) needs { X11, Draw } {
+    let c = e.gc
+    Draw.save(c)
+    Draw.begin(c)
+    ink(c,0x151519)
+    Draw.paint(c)
+    Draw.scale(c,e.width.to_f64()/1280.0,e.height.to_f64()/760.0)
+    Draw.font(c,c"DejaVu Sans",0,1)
+    e.hits.truncate(0)
+    bars(mut e)
+    if e.page == 0 { board_view(mut e) }
+    if e.page == 1 { amp_view(mut e) }
+    if e.page == 2 { cab_view(mut e) }
+    if e.page == 3 { rack_view(mut e) }
+    if e.popup >= 0 { overlay(mut e) }
+    else if e.tip && e.hover >= 0 && e.hover < 250 {
+        let id = e.hover.to_u64()
+        let x = std.num.clamp(e.x-110.0,2.0f64,1058.0f64)
+        let y = if e.y < 60.0 { 62.0f64 } else { e.y-51.0 }
+        rounded(c,x,y,220.0,32.0,4.0,0x0b0b0d)
+        let label = UI_LABELS[id]
+        let value = display_value(id,e.values[id])
+        title(c,x+4.0,y+21.0,212.0,13.0,"${label}    ${value}",WHITE)
+    }
+    Draw.finish(c)
+    Draw.paint(c)
+    Draw.restore(c)
+    let _ = X11.flush(e.display)
+}

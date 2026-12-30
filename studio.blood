@@ -1,0 +1,529 @@
+namespace bloodampsuite
+
+// Studio uses the capture's native 44.1 kHz clock. The host gives each lane
+// independent, preallocated state (440000 floats). 0..33100 shares the
+// existing recurrent, mirrored FIR, and polyphase resampler layout.
+// 33100..34000 channel controls, 34000..35000 stomps, 35000..36000 rack.
+// Wet tails live in dedicated rings beyond 36000. Never resize on playback.
+priv fn blend(a: f32, b: f32, t: f32) -> f32 { a + (b-a)*t }
+priv fn pole(mut s: [f32], at: u64, x: f32, g: f32) -> f32 {
+    s[at] += g*(x-s[at])
+    s[at]
+}
+priv fn envelope(mut s: [f32], at: u64, x: f32, attack: f32, release: f32) -> f32 {
+    let v = std.f32.abs(x)
+    let coeff = if v > s[at] { attack } else { release }
+    pole(mut s, at, v, coeff)
+}
+priv fn osc(mut s: [f32], at: u64, hz: f32, offset: f32) -> f32 {
+    s[at] += hz*(1.0/44100.0)
+    if s[at] >= 1.0 { s[at] -= 1.0 }
+    std.f32.sin(6.2831853*(s[at]+offset))
+}
+priv fn tap_read(s: [f32], base: u64, n: u64, pos: u64, delay: f32) -> f32 {
+    let d = delay.to_u64()
+    let k = (pos+n-d)%n
+    blend(s[base+k],s[base+(k+n-1)%n],delay-d.to_f32())
+}
+priv fn soften(x: f32) -> f32 { x/std.f32.sqrt(1.0+x*x) }
+
+// Oversample the nonlinear transfer functions only. The interpolator
+// feeds two cascaded low-pass biquads before decimation. See drive_filter.
+priv fn clip_drive(mut s: [f32], base: u64, input: f32, kind: u64, bias: f32) -> f32 {
+    let n = s[33100].to_u64()
+    let begin = s[base]
+    s[base] = input
+    let value = 0.0f32
+    for j in 0..n {
+        let v = blend(begin,input,(j+1).to_f32()/s[33100])
+        let z = if kind == 2 { soften(v+bias)-soften(bias) }
+            else if kind == 8 { std.num.clamp(v,-1.0f32,1.0f32) }
+            else { soften(v) }
+        for k in 0..2u64 {
+            let at = base+1+k*2
+            let co = 33101+k*3
+            let b = s[co]*z
+            let t = b+s[at]
+            s[at] = b*2.0-s[co+1]*t+s[at+1]
+            s[at+1] = b-s[co+2]*t
+            z = t
+        }
+        value = z
+    }
+    value
+}
+priv fn drive_filter(mut s: [f32], quality: f32) {
+    let factor = if quality >= 1.5 { 8.0f32 } else if quality >= 0.5 { 4.0f32 } else { 2.0f32 }
+    if s[33100] == factor { return }
+    s[33100] = factor
+    let angle = 2.70177f32/factor
+    for k in 0..2u64 {
+        let a = std.f32.sin(angle)*(if k == 0 { 0.9238795f32 } else { 0.3826834f32 })
+        let c = std.f32.cos(angle)
+        let at = 33101+k*3
+        s[at] = (1.0-c)*0.5/(1.0+a)
+        s[at+1] = -2.0*c/(1.0+a)
+        s[at+2] = (1.0-a)/(1.0+a)
+    }
+    for i in 0..12u64 {
+        for j in 0..5u64 { s[34020+i*64+j] = 0.0 }
+    }
+    for j in 0..5u64 { s[33250+j] = 0.0 }
+}
+
+priv fn echo_line(mut s: [f32], idx: u64, base: u64, len: u64, x: f32,
+                  period: f32, feedback: f32, tone: f32, wet: f32) -> f32 {
+    let pos = s[idx].to_u64()
+    if s[idx+1] == 0.0 { s[idx+1] = period }
+    let time = pole(mut s,idx+1,period,0.00055)
+    // Lazy history reset. A bypassed delay must never replay audio from a
+    // previous take. Do not clear tens of thousands of taps on the audio thread.
+    let tap = if s[idx+4] >= time { tap_read(s,base,len,pos,time) } else { 0.0f32 }
+    s[idx+4] = std.num.min(len.to_f32(),s[idx+4]+1.0)
+    let hp = tap-pole(mut s,idx+3,tap,0.009)
+    let repeat = pole(mut s,idx+2,hp,0.07+tone*0.79)
+    s[base+pos] = x+soften(repeat)*feedback*0.92
+    s[idx] = ((pos+1)%len).to_f32()
+    x+wet*(repeat-0.25*x)
+}
+
+// Four-line damped orthogonal feedback network. A short pre-delay
+// separates initial pick transients from the diffuse field.
+priv fn hall(mut s: [f32], idx: u64, base: u64, x: f32,
+             size: f32, damp: f32, pre: f32, wet: f32, side: f32) -> f32 {
+    let pos = s[idx].to_u64()
+    s[base+pos] = x
+    let age = s[idx+9]
+    let first = if age >= pre { tap_read(s,base,6400,pos,pre) } else { 0.0f32 }
+    s[idx+9] = std.num.min(6400.0f32,age+1.0)
+    s[idx] = ((pos+1)%6400).to_f32()
+    let lengths: [u64;4] = [1301,1543,1789,2017]
+    let sum = 0.0f32
+    let room = 0.0f32
+    for j in 0..4u64 {
+        let pointer = s[idx+1+j].to_u64()
+        let offset = base+6400+j*2300+pointer
+        let sample = if age >= lengths[j].to_f32()+(side*37.0).to_u64().to_f32() { s[offset] } else { 0.0f32 }
+        let z = pole(mut s,idx+5+j,sample,0.96-0.87*damp)
+        sum += z
+        room += if j == 2 { -z } else { z }
+    }
+    for j in 0..4u64 {
+        let pointer = s[idx+1+j].to_u64()
+        let offset = base+6400+j*2300+pointer
+        let len = lengths[j]+(side*37.0).to_u64()
+        s[offset] = first*(if j == 1 { -0.5f32 } else { 0.5f32 })+(sum*0.5-s[idx+5+j])*(0.39+0.573*size)
+        s[idx+1+j] = ((pointer+1)%len).to_f32()
+    }
+    x+wet*(room*0.72-x*0.32)
+}
+
+// A pedal owns its history by type, independently of its slot on the rail.
+// Parameters are normalised once per block by the host.
+priv fn stomp(mut s: [f32], x: f32, pedal: u64, p: [f32], side: f32) -> f32 {
+    if pedal >= 12 { return extended_stomp(mut s,x,pedal,p,side) }
+    let slot = 34000+pedal*64
+    let at = 124+pedal*4
+    let a = p[at]
+    let b = p[at+1]
+    let c = p[at+2]
+    let d = p[at+3]
+    if pedal == 0 {
+        let v = envelope(mut s,slot,x,0.023/(1.0+25.0*b),0.00023)
+        let reduced = x*(1.0+2.6*a)/std.f32.sqrt(1.0+v*v*255.0*a)
+        return blend(x,reduced*(0.2+1.6*c),d)
+    }
+    if pedal == 1 {
+        let focussed = x-0.64*pole(mut s,slot,x,0.054)
+        let sat = clip_drive(mut s,slot+20,focussed*(2.5+25.0*a*a),pedal,0.0)
+        let tone = pole(mut s,slot+1,sat,0.08+0.74*b)
+        return blend(x,tone*(0.055+0.49*c),d)
+    }
+    if pedal == 2 {
+        let z = clip_drive(mut s,slot+20,x*(8.0+105.0*a),pedal,(b-0.5)*2.1)
+        let ac = z-pole(mut s,slot,z,0.005)
+        return blend(x,0.21*pole(mut s,slot+1,ac,0.075+0.88*c*c),d)
+    }
+    if pedal == 3 {
+        let lfo = osc(mut s,slot,0.06+5.0*a*a,side*0.16)
+        let gain = 0.68+0.30*b*lfo
+        let z = x+0.72*c*s[slot+5]
+        for j in 1..5u64 {
+            let next = s[slot+j]-gain*z
+            s[slot+j] = z+gain*next
+            z = next
+        }
+        s[slot+5] = z
+        return blend(x,z,d*0.85)
+    }
+    if pedal == 4 {
+        let wave = osc(mut s,slot,0.5+12.0*a,0.0)
+        let shape = 1.0+c*c*70.0
+        let lfo = wave*std.f32.sqrt((1.0+shape)/(1.0+shape*wave*wave))
+        return x*(1.0-b*(0.5+0.5*lfo))*(0.25+1.5*d)
+    }
+    if pedal == 5 {
+        return echo_line(mut s,slot,44000,45000,x,441.0+43659.0*a,b,c,d)
+    }
+    if pedal == 6 {
+        return hall(mut s,slot,158000,x,a,b,c*6000.0,d,side)
+    }
+    if pedal == 7 {
+        let bass = pole(mut s,slot,x,0.036)
+        let top = x-pole(mut s,slot+1,x,0.308)
+        return (x+(b-0.5)*1.76*bass+(c-0.5)*1.78*top)*(1.0+5.0*a*a)*(0.12+1.76*d)
+    }
+    if pedal == 8 {
+        let focus = x-pole(mut s,slot,x,0.019)
+        let z = clip_drive(mut s,slot+20,focus*(3.0+83.0*a*a),pedal,0.0)
+        let dark = pole(mut s,slot+1,z,0.085+0.75*(1.0-b)*(1.0-b))
+        return blend(x,dark*(0.04+0.37*c),d)
+    }
+    if pedal == 9 || pedal == 10 {
+        let flanger = pedal == 10
+        let base = if flanger { 40500u64 } else { 37500u64 }
+        let pos = s[slot+1].to_u64()
+        let offset = if flanger { 0.0f32 } else { side*c*0.5 }
+        let wave = osc(mut s,slot,0.045+4.0*a*a,offset)
+        let time = if flanger { 80.0+76.0*wave*b } else { 640.0+175.0*wave*b }
+        let delayed = if s[slot+2] >= time { tap_read(s,base,2048,pos,time) } else { 0.0f32 }
+        s[slot+2] = std.num.min(2048.0f32,s[slot+2]+1.0)
+        s[base+pos] = if flanger { x+0.84*c*delayed } else { x }
+        s[slot+1] = ((pos+1)%2048).to_f32()
+        return blend(x,delayed,d*0.75)
+    }
+    // Envelope-following state variable filter.
+    let env = envelope(mut s,slot,x,0.011,0.00024)
+    let f = std.num.min(0.65f32,0.013+0.37*a*a+1.14*c*env)
+    let low = s[slot+1] + f*s[slot+2]
+    let band = s[slot+2]+f*(x-low-(1.15-b)*s[slot+2])
+    s[slot+1] = low
+    s[slot+2] = band
+    blend(x,band*(1.22-0.7*b),d)
+}
+
+// Clear compact state only once when an effect leaves the signal chain.
+// Delay and reverb rings use age counters instead of an unbounded memset.
+priv fn retire_stomps(mut s: [f32], p: [f32]) {
+    for pedal in 0..30u64 {
+        let slot = pedal_state(pedal)
+        if s[slot+49] == 1.0 {
+            let present = false
+            for i in 0..30u64 {
+                if p[64+i] == pedal.to_f32() { present = true }
+            }
+            if !present || (p[94+pedal] < 0.5 && s[slot+48] <= 0.0001) {
+                for j in 0..50u64 { s[slot+j] = 0.0 }
+            }
+        }
+    }
+    // Compile the ordered live list once per block. Bypassed slots only
+    // participate while their short de-click ramps are still running.
+    let count = 0u64
+    for i in 0..30u64 {
+        let id = p[64+i]
+        if id >= 0.0 && id < 30.0 {
+            let pedal = id.to_u64()
+            if p[94+pedal] > 0.5 || s[pedal_state(pedal)+48] > 0.0001 {
+                s[33401+count] = id
+                count += 1
+            }
+        }
+    }
+    s[33400] = count.to_f32()
+}
+
+priv fn board(mut s: [f32], x: f32, p: [f32], side: f32) -> f32 {
+    let y = x
+    let count = s[33400].to_u64()
+    // Some hosts prime the plugin with silent blocks before sample zero.
+    // Wait for input before starting slice capture, the tracker and LFOs.
+    if count == 0 { s[33435] = 0.0; return x }
+    if s[33435] == 0.0 {
+        if x == 0.0 { return x }
+        s[33435] = 1.0
+    }
+    for i in 0..count {
+        let pedal = s[33401+i].to_u64()
+        let slot = pedal_state(pedal)
+        let wet = pole(mut s,slot+48,p[94+pedal],0.009)
+        if wet > 0.0001 {
+            s[slot+49] = 1.0
+            let z = stomp(mut s,y,pedal,p,side)
+            y = blend(y,z,wet)
+        }
+    }
+    y
+}
+
+priv fn studio_eq(mut s: [f32], p: [f32]) {
+    let freq: [f32;9] = [63.0,125.0,250.0,500.0,1000.0,2000.0,4000.0,8000.0,16000.0]
+    for j in 0..9u64 {
+        // Peaking EQ, bandwidth about one octave. Equal boost and cut
+        // are reciprocal. Keep old filter histories for continuous moves.
+        let k = 35000+j*10
+        let amount = p[37+j]
+        if s[k+8] == 0.0 || s[k+7] != amount {
+            let w = 6.2831853*freq[j]/44100.0
+            let alpha = std.f32.sin(w)/2.82
+            let a = db(amount*0.5)
+            let norm = 1.0/(1.0+alpha/a)
+            s[k] = (1.0+alpha*a)*norm
+            s[k+1] = -2.0*std.f32.cos(w)*norm
+            s[k+2] = (1.0-alpha*a)*norm
+            s[k+3] = (1.0-alpha/a)*norm
+            s[k+7] = amount
+            s[k+8] = 1.0
+        }
+    }
+}
+
+priv fn studio_rack(mut s: [f32], x: f32, p: [f32], side: f32) -> f32 {
+    let y = x
+    if p[36] > 0.5 {
+        for j in 0..9u64 {
+            let k = 35000+j*10
+            if s[k+7] != 0.0 {
+                let t = s[k]*y+s[k+4]
+                s[k+4] = s[k+1]*(y-t)+s[k+5]
+                s[k+5] = s[k+2]*y-s[k+3]*t
+                y = t
+            } else {
+                s[k+4] = 0.0
+                s[k+5] = 0.0
+            }
+        }
+    }
+    if p[46] > 0.5 {
+        let v = envelope(mut s,35100,y,1.0/(44.1*p[49]),0.00022)
+        let ratio = std.num.max(1.0f32,v/s[33130])
+        let reduction = std.f32.pow(ratio,1.0/p[48]-1.0)
+        s[35101] = reduction
+        y *= reduction*s[33131]
+    } else { s[35101] = 1.0; s[35100] = 0.0 }
+    let dm = pole(mut s,35110,p[51],0.006)
+    if dm > 0.0001 {
+        y = echo_line(mut s,35111,90000,67000,y,p[52]*44.1,p[53]*0.01,p[54]*0.01,p[55]*0.01*dm)
+    } else if s[35115] > 0.0 {
+        for j in 35111..35116u64 { s[j] = 0.0 }
+    }
+    let rm = pole(mut s,35120,p[56],0.006)
+    if rm > 0.0001 {
+        y = hall(mut s,35121,183000,y,p[57]*0.01,p[58]*0.01,p[59]*44.1,p[60]*0.01*rm,side)
+    } else if s[35130] > 0.0 {
+        for j in 35121..35131u64 { s[j] = 0.0 }
+    }
+    y
+}
+
+priv fn studio_head(mut s: [f32], w: [f32], x: f32, p: [f32]) -> f32 {
+    // Once a bypass fade completes, let a pedal-only rig skip the neural
+    // head. Clear its short memory once so it cannot replay a stale note.
+    if p[7] < 0.5 && s[33213] < 0.00001 {
+        if s[33136] > 0.0 {
+            for j in 0..120u64 { s[j] = 0.0 }
+            for j in 33200..33213u64 { s[j] = 0.0 }
+            for j in 33250..33255u64 { s[j] = 0.0 }
+            s[33136] = 0.0
+        }
+        return x
+    }
+    // Some hosts run silent buffers before sample zero. Start the LSTM
+    // and capture fade on the first input, regardless of that pre-roll.
+    if s[33136] == 0.0 && x == 0.0 { return 0.0 }
+    let extra = s[33135]
+    let high = x-pole(mut s,33200,x,0.28)
+    let low = pole(mut s,33201,x,0.026)
+    let drive = pole(mut s,33202,p[9]*0.1,0.002)
+    let input = x+(0.7*p[17]+0.17*extra)*high-(0.64*extra+0.29*p[18])*low
+    let h = p[8]
+    let y = if w.len() == 0 {
+        let gain = 1.0+drive*(1.9+extra*9.0)+0.31*h*drive
+        let bias = 0.035+0.006*h
+        (soften(input*gain+bias)-soften(bias))
+    } else if h == 0.0 || h == 5.0 || h == 10.0 { step(w,mut s,input,drive) }
+        else { step(w,mut s,input*(0.12+5.0*drive*drive),0.0) }
+    if w.len() != 0 && (h == 1.0 || h == 2.0) { y *= 6.0 }
+    let idle = envelope(mut s,33203,x,0.95,0.00028)
+    let fade = pole(mut s,33204,std.num.min(1.0f32,idle*10000.0),0.03)
+    y = (y-pole(mut s,33205,y,0.004976))*fade
+    let bass = pole(mut s,33206,y,0.03499)
+    let upper = pole(mut s,33207,y,0.28961)
+    let body = pole(mut s,33208,y,0.016)
+    let bite = y-pole(mut s,33209,y,0.46)
+    let dry = bass*s[33113]+(upper-bass)*s[33114]+(y-upper)*s[33115]
+    dry += bite*(s[33116]-1.0)+body*(s[33117]-1.0)
+    if extra > 0.0 {
+        let lo = pole(mut s,33210,dry,0.097)
+        let hi = pole(mut s,33211,dry,0.37)
+        dry += (hi-lo)*(if h == 3.0 || h == 12.0 { 1.65f32 } else { 0.73f32 })
+    }
+    let heat = p[15]*0.01
+    let warmth = dry+heat*0.52*pole(mut s,33212,dry,0.061)
+    let sat = clip_drive(mut s,33250,warmth*(1.0+2.2*heat),1,0.0)
+    let output = blend(dry,sat,heat)*s[33118]*s[33136]
+    s[33136] = std.num.min(1.0f32,s[33136]+0.003)
+    blend(x,output,pole(mut s,33213,p[7],0.009))
+}
+
+priv fn mic_path(mut s: [f32], impulse: [f32], pos: u64, p: [f32], lane: u64) -> f32 {
+    let ctl = 20+lane*8
+    let base = 33300+32*lane
+    let mix = pole(mut s,base,p[ctl],0.008)
+    if mix <= 0.00001 { return 0.0 }
+    let v = spread(0.0)
+    let r = spread(0.0)
+    let t = spread(0.0)
+    let q = spread(0.0)
+    for k in 0..(impulse.len()/32) {
+        let i = k*32
+        let j = 268+pos+i
+        v = std.simd.f32x8.fma(load8(impulse,i),load8(s,j),v)
+        r = std.simd.f32x8.fma(load8(impulse,i+8),load8(s,j+8),r)
+        t = std.simd.f32x8.fma(load8(impulse,i+16),load8(s,j+16),t)
+        q = std.simd.f32x8.fma(load8(impulse,i+24),load8(s,j+24),q)
+    }
+    let x = std.simd.f32x8.reduce_add((v+r)+(t+q))*0.25
+    let axis = pole(mut s,base+1,p[ctl+3]*0.01,0.003)
+    let distance = pole(mut s,base+2,p[ctl+4],0.001)
+    let model = p[ctl+2]
+    let dark = pole(mut s,base+3,x,0.16)
+    let top = x-pole(mut s,base+4,x,0.42)
+    let body = pole(mut s,base+5,x,0.034)
+    let y = x
+    if model == 1.0 { y += 0.19*body-0.46*top }
+    else if model == 2.0 { y += 0.22*(dark-body)+0.15*body }
+    else if model == 3.0 { y += 0.39*top-0.12*body }
+    else { y += 0.18*(x-dark) }
+    if p[ctl+1] == 1.0 { y += 0.29*top-0.38*body }
+    if p[ctl+1] == 2.0 { y += 0.57*body-0.46*top }
+    y -= 0.68*axis*(x-dark)+0.0065*distance*top
+    let buffer = 36000+lane*512
+    let cursor = s[base+6].to_u64()
+    s[buffer+cursor] = y
+    s[base+6] = ((cursor+1)%512).to_f32()
+    let z = tap_read(s,buffer,512,cursor,distance*1.2857)
+    let gain = pole(mut s,base+7,s[33140+lane],0.003)
+    z*mix*gain/(1.0+distance*0.012)
+}
+
+priv fn studio_cab(mut s: [f32], x: f32, a: [f32], b: [f32], p: [f32]) -> f32 {
+    let pos = (s[132].to_u64()+8191)%8192
+    s[132] = pos.to_f32()
+    s[268+pos] = x
+    s[8460+pos] = x
+    let wet = pole(mut s,33214,p[19],0.008)
+    if wet < 0.00001 { return x }
+    let one = mic_path(mut s,a,pos,p,0)
+    let two = mic_path(mut s,b,pos,p,1)
+    blend(x,one+two,wet)
+}
+
+priv fn studio_frame(mut s: [f32], w: [f32], a: [f32], b: [f32], p: [f32], x: f32, side: f32) -> f32 {
+    let y = x*pole(mut s,33232,s[33110],0.004)
+    for k in 0..5u64 {
+        let stage = p[244+k]
+        if stage == 0.0 {
+            let env = envelope(mut s,33220,y,0.83,s[33122])
+            let open = if p[4] < 0.5 || env >= s[33121] { 1.0f32 } else { 0.0f32 }
+            y *= pole(mut s,33221,open,if open > 0.5 { 0.06f32 } else { 0.003f32 })
+        } else if stage == 1.0 { y = board(mut s,y,p,side) }
+        else if stage == 2.0 { y = studio_head(mut s,w,y,p) }
+        else if stage == 3.0 { y = studio_cab(mut s,y,a,b,p) }
+        else { y = studio_rack(mut s,y,p,side) }
+    }
+    y *= pole(mut s,33233,s[33111],0.004)
+    if p[61] > 0.5 {
+        let interval = 2646000.0/p[62]
+        if s[33223] >= interval {
+            s[33223] -= interval
+            s[33224] = ((s[33224].to_u64()+1)%4).to_f32()
+        }
+        let count = s[33223]
+        if count < 1300.0 {
+            let omega = if s[33224] == 0.0 { 0.25f32 } else { 0.168f32 }
+            y += s[33132]*std.f32.sin(count*omega)*std.f32.exp(-0.0058*count)
+        }
+        s[33223] += 1.0
+    } else { s[33223] = 0.0; s[33224] = 0.0 }
+    let mag = std.f32.abs(y)
+    if mag <= 0.86 { return y }
+    let limited = 0.86+0.12*soften((mag-0.86)/0.12)
+    if y > 0.0 { limited } else { -limited }
+}
+
+// Parameter layout is defined in controls.blood. The host adapters validate
+// ranges, decodes slot numbers and normalises the percentage controls.
+pub fn studio(w: [f32], a: [f32], b: [f32], mut s: [f32], p: [f32], mut audio: [f32], side: f32) -> i32 {
+    if (w.len() != 0 && w.len() != 6921) || s.len() < 440000 || p.len() != 250 ||
+       a.len() == 0 || a.len() > 8192 || a.len()%32 != 0 ||
+       b.len() == 0 || b.len() > 8192 || b.len()%32 != 0 ||
+       s[133] < 32000.0 || s[133] > 192000.0 { return 0 }
+    let h = p[8]
+    if s[137] == 0.0 || s[33134] != h {
+        for j in 0..120u64 { s[j] = 0.0 }
+        for j in 33200..33213u64 { s[j] = 0.0 }
+        s[33136] = 0.0
+        s[33134] = h
+    }
+    s[33135] = if h == 3.0 || h == 4.0 || h == 7.0 || h == 9.0 || h >= 12.0 { 1.0f32 } else { 0.0f32 }
+    s[33110] = db(p[0])
+    s[33111] = db(p[1])
+    for i in 0..6u64 { s[33113+i] = db(p[10+i+(if i == 5 { 1u64 } else { 0u64 })]) }
+    // Match the procedural heads to the preset gain staging. Keep the
+    // trim in the wet path so bypass and the optional LSTMs stay unchanged.
+    if w.len() == 0 && h >= 0.0 && h < 14.0 {
+        let trim: [f32;14] = [3.0,5.0,0.0,4.0,1.0,-5.0,-6.0,-3.0,-10.0,2.0,5.0,-2.0,-8.0,-5.0]
+        s[33118] *= db(trim[h.to_u64()])
+    }
+    s[33124] = db(p[220])
+    s[33121] = db(p[5])
+    s[33122] = 1.0/(44.1*p[6])
+    s[33130] = db(p[47])
+    s[33131] = db(p[50])
+    s[33132] = db(p[63])
+    for m in 0..2u64 {
+        let idx = 20+m*8
+        let pol = if p[idx+5] > 0.5 { -1.0f32 } else { 1.0f32 }
+        let pan = p[idx+6]*0.01*(2.0*side-1.0)
+        s[33140+m] = pol*db(p[idx+7])*std.f32.sqrt(std.num.max(0.0f32,1.0+pan))
+    }
+    if s[137] == 0.0 {
+        s[137] = 1.0
+        s[33232] = s[33110]
+        s[33233] = s[33111]
+        s[33213] = p[7]
+        s[33214] = p[19]
+        s[33221] = 1.0-p[4]
+        s[33202] = p[9]*0.1
+        for m in 0..2u64 {
+            let base = 33300+32*m
+            s[base] = p[20+8*m]
+            s[base+1] = p[23+8*m]*0.01
+            s[base+2] = p[24+8*m]
+            s[base+7] = s[33140+m]
+        }
+    }
+    drive_filter(mut s,p[3])
+    retire_stomps(mut s,p)
+    studio_eq(mut s,p)
+    let rate = s[133]
+    for j in 0..audio.len() {
+        let x = sane(audio[j],-2.0,2.0,0.0)
+        if rate == 44100.0 {
+            audio[j] = studio_frame(mut s,w,a,b,p,x,side)
+        } else {
+            push_sample(mut s,134,140,x)
+            let phase = s[136]+44100.0
+            while phase >= rate {
+                phase -= rate
+                let sample = interpolate(s,140+s[134].to_u64(),IN_BANK,phase/44100.0)
+                let output = studio_frame(mut s,w,a,b,p,sample,side)
+                push_sample(mut s,135,204,output)
+            }
+            s[136] = phase
+            audio[j] = std.num.clamp(interpolate(s,204+s[135].to_u64(),OUT_BANK,phase/rate),-0.99f32,0.99f32)
+        }
+    }
+    1
+}

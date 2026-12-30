@@ -1,0 +1,342 @@
+namespace bloodampsuite
+
+// Scale offsets from the original BloodAmp Studio tuning bank.
+priv fn fret_offset(scale: u64, degree: u64) -> f32 {
+    if scale == 0 { // Quarter sharps
+        let row: [f32;12] = [0.0, 50.0, 0.0, 50.0, 0.0, 0.0, 50.0, 0.0, 50.0, 0.0, 50.0, 0.0]
+        return row[degree]
+    }
+    if scale == 1 { // Quarter flats
+        let row: [f32;12] = [0.0, 0.0, -50.0, 0.0, -50.0, 0.0, 0.0, 0.0, 0.0, -50.0, 0.0, -50.0]
+        return row[degree]
+    }
+    if scale == 2 { // Hüseyni
+        let row: [f32;12] = [0.0, 50.0, -50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, -50.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 3 { // Micro Phrygian
+        let row: [f32;12] = [0.0, -50.0, -50.0, 0.0, 0.0, 0.0, 0.0, 0.0, -50.0, 0.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 4 { // Bayati
+        let row: [f32;12] = [0.0, 50.0, -50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 5 { // Rast
+        let row: [f32;12] = [0.0, 0.0, 0.0, 50.0, -50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, -50.0]
+        return row[degree]
+    }
+    if scale == 6 { // Neutral thirds
+        let row: [f32;12] = [0.0, 0.0, 0.0, 50.0, -50.0, 0.0, 0.0, 0.0, 50.0, -50.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 7 { // Chromatic
+        let row: [f32;12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 8 { // Hüseyni low
+        let row: [f32;12] = [0.0, 50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, 0.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 9 { // Hüseyni high
+        let row: [f32;12] = [0.0, 0.0, -50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -50.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 10 { // Hüseyni fine
+        let row: [f32;12] = [0.0, 65.0, -35.0, 0.0, 0.0, 0.0, 0.0, 0.0, 60.0, -40.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 11 { // Quarter steps
+        let row: [f32;12] = [0.0, 50.0, 0.0, 50.0, 0.0, 50.0, 0.0, 50.0, 0.0, 50.0, 0.0, 50.0]
+        return row[degree]
+    }
+    if scale == 12 { // Ushaq Masri
+        let row: [f32;12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, -50.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 13 { // Neva open
+        let row: [f32;12] = [0.0, 50.0, -50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, 0.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 14 { // Subminor
+        let row: [f32;12] = [0.0, -50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -50.0, 0.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 15 { // Neutral hybrid
+        let row: [f32;12] = [0.0, 50.0, -50.0, 0.0, 0.0, 0.0, 0.0, 0.0, -50.0, 0.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 16 { // Hüseyni third
+        let row: [f32;12] = [0.0, 50.0, -50.0, 50.0, 0.0, 0.0, 0.0, 0.0, 50.0, -50.0, 0.0, 0.0]
+        return row[degree]
+    }
+    if scale == 17 { // Hybrid Hicaz
+        let row: [f32;12] = [0.0, 50.0, -50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, -50.0]
+        return row[degree]
+    }
+    if scale == 18 { // Open Rast
+        let row: [f32;12] = [0.0, 0.0, 0.0, 50.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, 0.0]
+        return row[degree]
+    }
+    if scale == 19 { // Bayati lock
+        let row: [f32;12] = [0.0, 50.0, -50.0, 0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 20 { // Rast lock
+        let row: [f32;12] = [0.0, -100.0, 0.0, 50.0, -50.0, 0.0, -100.0, 0.0, -100.0, 0.0, 50.0, -50.0]
+        return row[degree]
+    }
+    if scale == 21 { // Hijaz
+        let row: [f32;12] = [0.0, 0.0, -100.0, 100.0, 0.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 22 { // Sikah
+        let row: [f32;12] = [0.0, 50.0, -50.0, 50.0, -50.0, 50.0, -50.0, -50.0, -150.0, 50.0, -50.0, -50.0]
+        return row[degree]
+    }
+    if scale == 23 { // Major
+        let row: [f32;12] = [0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0]
+        return row[degree]
+    }
+    if scale == 24 { // Natural minor
+        let row: [f32;12] = [0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 25 { // Harmonic minor
+        let row: [f32;12] = [0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 100.0, 0.0]
+        return row[degree]
+    }
+    if scale == 26 { // Dorian
+        let row: [f32;12] = [0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 27 { // Phrygian
+        let row: [f32;12] = [0.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 28 { // Minor pentatonic
+        let row: [f32;12] = [0.0, -100.0, 100.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 29 { // Blues
+        let row: [f32;12] = [0.0, -100.0, 100.0, 0.0, -100.0, 0.0, 0.0, 0.0, -100.0, 100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 30 { // Just major
+        let row: [f32;12] = [0.0, -100.0, 3.91, 86.314, -13.686, -1.955, 101.955, 1.955, 84.359, -15.641, 88.269, -11.731]
+        return row[degree]
+    }
+    if scale == 31 { // 17 EDO
+        let row: [f32;12] = [0.0, -29.412, 11.765, -17.647, 23.529, -5.882, -35.294, 5.882, -23.529, 17.647, -11.765, 29.412]
+        return row[degree]
+    }
+    if scale == 32 { // 19 EDO
+        let row: [f32;12] = [0.0, 26.316, -10.526, 15.789, -21.053, 5.263, -31.579, -5.263, 21.053, -15.789, 10.526, -26.316]
+        return row[degree]
+    }
+    if scale == 33 { // 22 EDO
+        let row: [f32;12] = [0.0, 9.091, 18.182, -27.273, -18.182, -9.091, 0.0, 9.091, 18.182, -27.273, -18.182, -9.091]
+        return row[degree]
+    }
+    if scale == 34 { // 31 EDO
+        let row: [f32;12] = [0.0, 16.129, -6.452, 9.677, -12.903, 3.226, -19.355, -3.226, 12.903, -9.677, 6.452, -16.129]
+        return row[degree]
+    }
+    if scale == 35 { // 53 EDO
+        let row: [f32;12] = [0.0, -9.434, 3.774, -5.66, 7.547, -1.887, -11.321, 1.887, -7.547, 5.66, -3.774, 9.434]
+        return row[degree]
+    }
+    if scale == 36 { // Lydian
+        let row: [f32;12] = [0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0, 0.0]
+        return row[degree]
+    }
+    if scale == 37 { // Mixolydian
+        let row: [f32;12] = [0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 38 { // Locrian
+        let row: [f32;12] = [0.0, 0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 39 { // Melodic minor
+        let row: [f32;12] = [0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0]
+        return row[degree]
+    }
+    if scale == 40 { // Harmonic major
+        let row: [f32;12] = [0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, 0.0, -100.0, 100.0, 0.0]
+        return row[degree]
+    }
+    if scale == 41 { // Hungarian minor
+        let row: [f32;12] = [0.0, -100.0, 0.0, 0.0, -100.0, 100.0, 0.0, 0.0, 0.0, -100.0, 100.0, 0.0]
+        return row[degree]
+    }
+    if scale == 42 { // Double harmonic
+        let row: [f32;12] = [0.0, 0.0, -100.0, 100.0, 0.0, 0.0, -100.0, 0.0, 0.0, -100.0, 100.0, 0.0]
+        return row[degree]
+    }
+    if scale == 43 { // Whole tone
+        let row: [f32;12] = [0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 44 { // Diminished H–W
+        let row: [f32;12] = [0.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 45 { // Major pentatonic
+        let row: [f32;12] = [0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 100.0, 0.0, -100.0, 0.0, -100.0, 100.0]
+        return row[degree]
+    }
+    if scale == 46 { // Hirajoshi
+        let row: [f32;12] = [0.0, -100.0, 0.0, 0.0, -100.0, -200.0, 100.0, 0.0, 0.0, -100.0, -200.0, 100.0]
+        return row[degree]
+    }
+    if scale == 47 { // In sen
+        let row: [f32;12] = [0.0, 0.0, -100.0, -200.0, 100.0, 0.0, -100.0, 0.0, -100.0, 100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 48 { // Yo
+        let row: [f32;12] = [0.0, -100.0, 0.0, -100.0, 100.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 100.0]
+        return row[degree]
+    }
+    if scale == 49 { // Prometheus
+        let row: [f32;12] = [0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 100.0, 0.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 50 { // Overtone
+        let row: [f32;12] = [0.0, -100.0, 0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 51 { // Neutral thirds lock
+        let row: [f32;12] = [0.0, -100.0, 0.0, 50.0, -50.0, 0.0, -100.0, 0.0, 50.0, -50.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 52 { // Desert spiral
+        let row: [f32;12] = [0.0, 50.0, -50.0, 50.0, -50.0, 50.0, -50.0, 0.0, 50.0, -50.0, 50.0, -50.0]
+        return row[degree]
+    }
+    if scale == 53 { // Mushroom waltz
+        let row: [f32;12] = [0.0, 75.0, -25.0, 25.0, -75.0, 0.0, 75.0, -25.0, 75.0, -25.0, 25.0, -75.0]
+        return row[degree]
+    }
+    if scale == 54 { // Lizard teeth
+        let row: [f32;12] = [0.0, 25.0, -75.0, -25.0, 25.0, -75.0, 0.0, 25.0, -75.0, 25.0, -75.0, -25.0]
+        return row[degree]
+    }
+    if scale == 55 { // Sour candy
+        let row: [f32;12] = [0.0, -100.0, 25.0, -75.0, -25.0, 25.0, -75.0, 0.0, 25.0, -75.0, -25.0, 100.0]
+        return row[degree]
+    }
+    if scale == 56 { // Just minor
+        let row: [f32;12] = [0.0, -100.0, 3.91, 15.641, -84.359, -1.955, 101.955, 1.955, 13.686, -86.314, 17.596, -82.404]
+        return row[degree]
+    }
+    if scale == 57 { // 13 EDO
+        let row: [f32;12] = [0.0, -7.692, -15.385, -23.077, -30.769, -38.462, -46.154, 38.462, 30.769, 23.077, 15.385, 7.692]
+        return row[degree]
+    }
+    if scale == 58 { // 15 EDO
+        let row: [f32;12] = [0.0, -20.0, -40.0, 20.0, 0.0, -20.0, -40.0, 20.0, 0.0, -20.0, -40.0, 20.0]
+        return row[degree]
+    }
+    if scale == 59 { // 16 EDO
+        let row: [f32;12] = [0.0, -25.0, 25.0, 0.0, -25.0, 25.0, 0.0, -25.0, 25.0, 0.0, -25.0, 25.0]
+        return row[degree]
+    }
+    if scale == 60 { // 23 EDO
+        let row: [f32;12] = [0.0, 4.348, 8.696, 13.043, 17.391, 21.739, -26.087, -21.739, -17.391, -13.043, -8.696, -4.348]
+        return row[degree]
+    }
+    if scale == 61 { // 26 EDO
+        let row: [f32;12] = [0.0, -7.692, -15.385, -23.077, 15.385, 7.692, 0.0, -7.692, -15.385, -23.077, 15.385, 7.692]
+        return row[degree]
+    }
+    if scale == 62 { // 29 EDO
+        let row: [f32;12] = [0.0, -17.241, 6.897, -10.345, 13.793, -3.448, -20.69, 3.448, -13.793, 10.345, -6.897, 17.241]
+        return row[degree]
+    }
+    if scale == 63 { // 34 EDO
+        let row: [f32;12] = [0.0, 5.882, 11.765, -17.647, -11.765, -5.882, 0.0, 5.882, 11.765, -17.647, -11.765, -5.882]
+        return row[degree]
+    }
+    if scale == 64 { // 41 EDO
+        let row: [f32;12] = [0.0, -12.195, 4.878, -7.317, 9.756, -2.439, -14.634, 2.439, -9.756, 7.317, -4.878, 12.195]
+        return row[degree]
+    }
+    if scale == 65 { // Third-tone fog
+        let row: [f32;12] = [0.0, 33.0, 0.0, -33.0, 0.0, 33.0, 0.0, -33.0, 0.0, 33.0, 0.0, -33.0]
+        return row[degree]
+    }
+    if scale == 66 { // Seasick frets
+        let row: [f32;12] = [0.0, -25.0, 25.0, -50.0, 50.0, -25.0, 25.0, 0.0, -50.0, 50.0, -25.0, 25.0]
+        return row[degree]
+    }
+    if scale == 67 { // Huseyni
+        let row: [f32;12] = [0.0, 80.0, -20.0, 0.0, -100.0, 0.0, -100.0, 0.0, 80.0, -20.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 68 { // Ussak
+        let row: [f32;12] = [0.0, 60.0, -40.0, 0.0, -100.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 69 { // Hicaz
+        let row: [f32;12] = [0.0, 10.0, -90.0, 90.0, -10.0, 0.0, -100.0, 0.0, 10.0, -90.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 70 { // Kurdi
+        let row: [f32;12] = [0.0, -10.0, 94.0, -6.0, 98.0, -2.0, -102.0, 2.0, -8.0, 96.0, -4.0, 100.0]
+        return row[degree]
+    }
+    if scale == 71 { // Saba
+        let row: [f32;12] = [0.0, 50.0, -50.0, 0.0, 0.0, -100.0, 100.0, 0.0, 0.0, -100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 72 { // Homayoun
+        let row: [f32;12] = [0.0, 50.0, -50.0, 100.0, 0.0, 0.0, -100.0, 0.0, 0.0, -100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 73 { // Segah
+        let row: [f32;12] = [0.0, 50.0, -50.0, 50.0, -50.0, 0.0, 50.0, -50.0, -150.0, 50.0, -50.0, -50.0]
+        return row[degree]
+    }
+    if scale == 74 { // Bhairav
+        let row: [f32;12] = [0.0, 12.0, -88.0, 86.0, -14.0, -2.0, -102.0, 2.0, 14.0, -86.0, 88.0, -12.0]
+        return row[degree]
+    }
+    if scale == 75 { // Yaman
+        let row: [f32;12] = [0.0, -100.0, 4.0, 86.0, -14.0, 90.0, -10.0, 2.0, 84.0, -16.0, 88.0, -12.0]
+        return row[degree]
+    }
+    if scale == 76 { // Pelog
+        let row: [f32;12] = [0.0, 40.0, -60.0, -30.0, -130.0, 50.0, -50.0, -20.0, 20.0, -80.0, 90.0, -10.0]
+        return row[degree]
+    }
+    if scale == 77 { // Slendro
+        let row: [f32;12] = [0.0, -100.0, 40.0, -60.0, 80.0, -20.0, -120.0, 20.0, -80.0, 60.0, -40.0, 100.0]
+        return row[degree]
+    }
+    if scale == 78 { // Kumoi
+        let row: [f32;12] = [0.0, -100.0, 0.0, 0.0, -100.0, -200.0, 100.0, 0.0, -100.0, 0.0, -100.0, 100.0]
+        return row[degree]
+    }
+    if scale == 79 { // Iwato
+        let row: [f32;12] = [0.0, 0.0, -100.0, -200.0, 100.0, 0.0, 0.0, -100.0, -200.0, 100.0, 0.0, -100.0]
+        return row[degree]
+    }
+    if scale == 80 { // Harmonic 8-16
+        let row: [f32;12] = [0.0, -100.0, 3.91, 86.314, -13.686, 51.318, -48.682, 1.955, 40.528, -59.472, -31.174, -11.731]
+        return row[degree]
+    }
+    if scale == 81 { // Pythagorean
+        let row: [f32;12] = [0.0, -9.775, 3.91, -5.865, 7.82, -1.955, 11.73, 1.955, -7.82, 5.865, -3.91, 9.775]
+        return row[degree]
+    }
+    if scale == 82 { // Quarter-comma
+        let row: [f32;12] = [0.0, 17.108, -6.843, 10.265, -13.686, 3.422, -20.529, -3.422, 13.686, -10.265, 6.843, -17.108]
+        return row[degree]
+    }
+    if scale == 83 { // Werckmeister III
+        let row: [f32;12] = [0.0, -10.0, -8.0, -6.0, -10.0, -2.0, -12.0, -4.0, -8.0, -12.0, -4.0, -8.0]
+        return row[degree]
+    }
+    0.0
+}

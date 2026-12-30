@@ -1,0 +1,263 @@
+namespace bloodampsuite
+
+priv const CATEGORIES: [str;7] = ["All categories","Clean","Crunch","Lead","High-Gain","Ambient","FretShift"]
+
+priv fn typed(e: Editor) -> str {
+    let v = std.Vec.new<u8>()
+    v.push_bytes(e.text)
+    std.Vec.into_str_lossy(move v)
+}
+priv fn lower_ascii(ch: u8) -> u8 { if ch >= 65 && ch <= 90 { ch+32 } else { ch } }
+priv fn matches_search(text: str, query: [u8]) -> bool {
+    if query.len() == 0 { return true }
+    if query.len() > text.len() { return false }
+    for i in 0..text.len()-query.len()+1 {
+        let yes = for j in 0..query.len() {
+            if lower_ascii(text.byte(i+j)) != lower_ascii(query[j]) { break false }
+        } else { true }
+        if yes { return true }
+    }
+    false
+}
+priv fn dialog(mut e: Editor,x: f64,y: f64,w: f64,h: f64,name: str) needs { Draw } {
+    let c = e.gc
+    e.hits.truncate(0)
+    dim(c,0.0,0.0,1280.0,760.0,0.68)
+    rounded(c,x,y,w,h,10.0,0x535357)
+    rounded(c,x+1.0,y+1.0,w-2.0,h-2.0,9.0,0x202024)
+    title(c,x+19.0,y+37.0,200.0,17.0,name,WHITE)
+    button(mut e,x+w-56.0,y+14.0,35.0,36.0,"×",false,1000)
+}
+priv fn scroll_thumb(mut e: Editor,max: u64) needs { Draw } {
+    e.start = std.num.min(max,e.start)
+    e.travel = max.to_f64()
+    if max == 0 { return }
+    let h = std.num.max(28.0f64,4160.0/(10.0+e.travel))
+    let off = e.start.to_f64()*(416.0-h)/e.travel
+    rounded(e.gc,1061.0,177.0,8.0,416.0,4.0,0x09090c)
+    rounded(e.gc,1061.0,177.0+off,8.0,h,4.0,RED)
+    hitbox(mut e,1058.0,177.0,14.0,416.0,1010)
+}
+priv fn browser(mut e: Editor) needs { Draw } {
+    dialog(mut e,202.0,101.0,876.0,558.0,"PRESET BROWSER")
+    let c = e.gc
+    let users = e.users
+    button(mut e,435.0,115.0,139.0,36.0,"Factory presets",!users,1001)
+    button(mut e,580.0,115.0,100.0,36.0,"User",users,1002)
+    rounded(c,690.0,115.0,208.0,36.0,4.0,0x0d0e11)
+    title(c,696.0,138.0,196.0,13.0,if e.text.len() == 0 { "Find artist or preset" } else { typed(e) },if e.text.len() == 0 { MUTED } else { WHITE })
+    hitbox(mut e,690.0,115.0,208.0,36.0,1003)
+    button(mut e,909.0,115.0,100.0,36.0,"+ Save as",true,1004)
+    for i in 0..7u64 {
+        let active = e.category == i.to_i32()-1
+        button(mut e,224.0,179.0+45.0*i.to_f64(),167.0,38.0,CATEGORIES[i],active,1020+i.to_i32())
+    }
+    let fav = e.fav_only
+    let keep = e.keep
+    button(mut e,224.0,503.0,167.0,38.0,"★  Favorites",fav,1005)
+    if e.category == 5 && !users {
+        button(mut e,224.0,550.0,167.0,35.0,"Keep amp & FX",keep,1006)
+        title(c,224.0,609.0,167.0,12.0,if keep { "Tuning only" } else { "Full practice preset" },MUTED)
+    }
+    let list: [u64;160] = [0;160]
+    let count = 0u64
+    let limit = if users { e.saved.len() } else { 160u64 }
+    for i in 0..limit {
+        let id = if users { 160+i } else { i }
+        let category = if users { e.saved[i].category } else { CATEGORY[i] }
+        let name = if users { e.saved[i].name } else { BANK_NAMES[i] }
+        if (e.category < 0 || category == e.category) && (!fav || e.fav[id]) && matches_search(name,e.text) {
+            list[count] = id
+            count += 1
+        }
+    }
+    scroll_thumb(mut e,if count > 10 { count-10 } else { 0 })
+    if count == 0 { title(c,414.0,370.0,630.0,16.0,if users { "Use Save as to add a user preset." } else { "No matching presets" },MUTED) }
+    for j in 0..10u64 {
+        if e.start+j >= count { break }
+        let i = list[e.start+j]
+        let active = i.to_i32() == e.preset
+        let y = 177.0+42.0*j.to_f64()
+        rounded(c,411.0,y,646.0,39.0,4.0,if active { 0x57302b } else { 0x141418 })
+        title(c,411.0,y+26.0,45.0,18.0,"★",if e.fav[i] { GOLD } else { 0x54545au64 })
+        let name = if users { e.saved[i-160].name } else { BANK_NAMES[i] }
+        title(c,460.0,y+25.0,371.0,15.0,name,WHITE)
+        let category = if users { e.saved[i-160].category } else { CATEGORY[i] }
+        let tag = if category == 5 && !users {
+            let v = factory(i)
+            let key = UI_ROOTS[v[173].to_u64()]
+            let map = UI_TUNINGS[v[172].to_u64()]
+            "${key}   ${map}"
+        } else { CATEGORIES[category.to_u64()+1] }
+        title(c,874.0,y+25.0,170.0,13.0,tag,if active { GOLD } else { MUTED })
+        hitbox(mut e,411.0,y,45.0,39.0,1300+i.to_i32())
+        hitbox(mut e,456.0,y,601.0,39.0,1600+i.to_i32())
+    }
+    if users && e.preset >= 160 {
+        button(mut e,224.0,551.0,80.0,36.0,"Rename",false,1007)
+        button(mut e,310.0,551.0,80.0,36.0,"Delete",false,1008)
+    }
+    let first = e.start+1
+    let last = std.num.min(count,e.start+10)
+    title(c,421.0,625.0,205.0,13.0,if count > 10 { "${first} – ${last}  /  ${count}" } else { "${count} presets" },MUTED)
+    if count > 10 {
+        button(mut e,777.0,602.0,52.0,34.0,"↑",false,1011)
+        button(mut e,834.0,602.0,52.0,34.0,"↓",false,1012)
+    }
+    button(mut e,898.0,602.0,159.0,34.0,"Done",true,1000)
+}
+priv fn selector(mut e: Editor,id: u64) needs { Draw } {
+    dialog(mut e,202.0,101.0,876.0,558.0,UI_LABELS[id])
+    let n = if id == 21 || id == 29 { 18u64 } else { MAX[id].to_u64()+1 }
+    let columns = if n > 20 { 3u64 } else if n > 10 { 2u64 } else { 1u64 }
+    let rows = (n+columns-1)/columns
+    let w = 824.0/columns.to_f64()
+    scroll_thumb(mut e,if rows > 10 { rows-10 } else { 0 })
+    let start = e.start
+    let current = step_index(e,id)
+    for j in 0..10*columns {
+        let i = start*columns+j
+        if i >= n { break }
+        button(mut e,226.0+(j%columns).to_f64()*w,177.0+(j/columns).to_f64()*42.0,w-6.0,38.0,display_value(id,i.to_f32()),i == current,1100+i.to_i32())
+    }
+    if rows > 10 {
+        button(mut e,777.0,602.0,52.0,34.0,"↑",false,1011)
+        button(mut e,834.0,602.0,52.0,34.0,"↓",false,1012)
+    }
+    button(mut e,898.0,602.0,159.0,34.0,"Done",true,1000)
+}
+priv fn settings(mut e: Editor) needs { Draw } {
+    dialog(mut e,280.0,152.0,720.0,455.0,"STUDIO SETTINGS")
+    let labels: [str;6] = ["Guitar input","Drive oversampling","Tuner reference","Metronome level","MIDI assignments","Tooltips"]
+    for i in 0..6u64 { title(e.gc,302.0,250.0+51.0*i.to_f64(),208.0,15.0,labels[i],MUTED) }
+    let input: [str;3] = ["Left","Right","Stereo pair"]
+    for i in 0..3u64 {
+        let x = 540.0+i.to_f64()*142.0
+        let ref = 432+8*i
+        let cur = step_index(e,249)
+        let q = step_index(e,3)
+        let hz = e.reference
+        button(mut e,x,227.0,135.0,36.0,input[i],i == cur,1030+i.to_i32())
+        button(mut e,x,278.0,135.0,36.0,display_value(3,i.to_f32()),i == q,1033+i.to_i32())
+        button(mut e,x,329.0,135.0,36.0,"${ref} Hz",hz == ref.to_f32(),1036+i.to_i32())
+    }
+    sprite(mut e,84,546.0,377.0,42.0,42.0)
+    dial(mut e,63,567.0,398.0,14.0,RED)
+    let level = display_value(63,e.values[63])
+    title(e.gc,601.0,403.0,120.0,15.0,"${level} dB",WHITE)
+    button(mut e,540.0,431.0,197.0,36.0,"DAW MIDI Learn",false,315)
+    let tips = e.tip
+    button(mut e,540.0,482.0,134.0,36.0,if tips { "Enabled" } else { "Disabled" },tips,1039)
+    title(e.gc,310.0,568.0,660.0,14.0,"BloodAmpSuite    /    0.1.0    /    Linux x86-64",MUTED)
+}
+priv fn overlay(mut e: Editor) needs { Draw } {
+    let c = e.gc
+    let popup = e.popup
+    if popup == 300 { browser(mut e) }
+    else if popup >= 400 && popup < 650 { selector(mut e,(popup-400).to_u64()) }
+    else if popup == 306 { settings(mut e) }
+    else if popup == 307 {
+        dialog(mut e,300.0,200.0,680.0,360.0,"CHROMATIC TUNER")
+        rounded(c,335.0,276.0,610.0,201.0,8.0,0x080c0f)
+        let pitch = e.meters[2]
+        let hz = e.reference.to_u64()
+        title(c,333.0,526.0,190.0,15.0,"A4    /    ${hz} Hz",MUTED)
+        if pitch > 30.0 && pitch < 3000.0 {
+            let note = 69.0+12.0*std.f32.log2(pitch/e.reference)
+            let key = std.f32.round(note).to_u64()
+            let cents = std.f32.round((note-key.to_f32())*100.0).to_i32()
+            let name = UI_ROOTS[key%12]
+            title(c,410.0,372.0,460.0,65.0,"${name}${key/12-1}",WHITE)
+            title(c,410.0,411.0,460.0,19.0,"${cents} cents",MINT)
+            box(c,380.0,439.0,520.0,2.0,0x494950)
+            box(c,638.0+5.0*cents.to_f64(),424.0,4.0,32.0,GOLD)
+        } else { title(c,390.0,386.0,500.0,18.0,"Play one string",MUTED) }
+    } else if popup == 315 {
+        dialog(mut e,300.0,230.0,680.0,280.0,"MIDI LEARN")
+        title(c,336.0,333.0,608.0,16.0,"Map a controller using your host’s MIDI Learn function.",WHITE)
+        title(c,336.0,377.0,608.0,15.0,"In REAPER, adjust a knob, then select Param → Learn.",MUTED)
+        title(c,336.0,412.0,608.0,14.0,"Move the controller and confirm the assignment in REAPER.",MUTED)
+        button(mut e,570.0,451.0,140.0,35.0,"Done",true,1000)
+    } else if popup >= 1004 {
+        dialog(mut e,368.0,234.0,544.0,292.0,if popup == 1008 { "Delete preset?" } else if popup == 1007 { "Rename preset" } else { "Save as user preset" })
+        rounded(c,392.0,308.0,495.0,44.0,4.0,0x101014)
+        title(c,401.0,336.0,475.0,16.0,if e.text.len() == 0 { "Type a name" } else { typed(e) },WHITE)
+        if popup != 1008 {
+            let category = e.save_cat
+            for i in 0..6u64 { button(mut e,391.0+84.0*i.to_f64(),383.0,80.0,34.0,CATEGORIES[i+1],category == i.to_i32(),1040+i.to_i32()) }
+        }
+        button(mut e,486.0,452.0,145.0,38.0,"Cancel",false,1001)
+        button(mut e,648.0,452.0,145.0,38.0,if popup == 1008 { "Delete" } else { "Save" },true,1009)
+    }
+}
+
+priv fn popup_action(mut e: Editor,k: i32) needs { HostUI } {
+    if k == 1000 { e.popup = -1 }
+    if k == 1001 || k == 1002 {
+        e.users = k == 1002
+        e.category = -1
+        e.start = 0
+        e.text.truncate(0)
+        e.popup = 300
+    }
+    if k == 1003 { e.text.truncate(0); e.start = 0 }
+    if k == 1004 || k == 1007 || k == 1008 {
+        if k == 1004 && e.saved.len() >= 64 { return }
+        e.popup = k
+        e.text.truncate(0)
+        if k != 1004 && e.preset >= 160 {
+            let j = e.preset.to_u64()-160
+            e.text.push_str(e.saved[j].name)
+            e.save_cat = e.saved[j].category
+        }
+    }
+    if k == 1005 { e.fav_only = !e.fav_only; e.start = 0 }
+    if k == 1006 { e.keep = !e.keep }
+    if k == 1009 && e.text.len() > 0 {
+        let name = typed(e)
+        if e.popup == 1004 {
+            let data = e.values
+            let category = e.save_cat
+            e.preset = 160+e.saved.len().to_i32()
+            e.saved.push(UserSound { name: move name, category, values: data })
+        } else if e.preset >= 160 {
+            let i = e.preset.to_u64()-160
+            if e.popup == 1007 { e.saved[i].name = move name; e.saved[i].category = e.save_cat }
+            else {
+                let _ = e.saved.try_remove(i)
+                for j in 160+i..223u64 { e.fav[j] = e.fav[j+1] }
+                e.fav[223] = false
+                e.preset = -1
+            }
+        }
+        e.popup = 300
+        e.users = true
+        e.save_pending = true
+        e.category = -1
+        e.fav_only = false
+        e.start = 0
+        e.text.truncate(0)
+    }
+    if k == 1011 { e.start = if e.start >= 10 { e.start-10 } else { 0u64 } }
+    if k == 1012 { e.start += 10 }
+    if k >= 1020 && k <= 1026 { e.category = k-1021; e.start = 0 }
+    if k >= 1030 && k < 1036 { remember(mut e); update_editor(mut e,if k < 1033 { 249 } else { 3 },((k-1030)%3).to_f32()) }
+    if k >= 1036 && k < 1039 { e.reference = 432.0+8.0*(k-1036).to_f32() }
+    if k == 1039 { e.tip = !e.tip }
+    if k >= 1040 && k < 1046 { e.save_cat = k-1040 }
+    if k >= 1100 && k < 1200 && e.popup >= 400 && e.popup < 650 {
+        let id = (e.popup-400).to_u64()
+        remember(mut e)
+        if id == 8 { set_head(mut e,(k-1100).to_u64()) }
+        else { update_editor(mut e,id,(k-1100).to_f32()) }
+        e.popup = -1
+    }
+    if k >= 1300 && k < 1524 { let i = (k-1300).to_u64(); e.fav[i] = !e.fav[i]; e.save_pending = true }
+    if k >= 1600 && k < 1760 { choose(mut e,(k-1600).to_u64()) }
+    if k >= 1760 && k < 1824 {
+        let v = e.saved[(k-1760).to_u64()].values
+        remember(mut e)
+        apply_settings(mut e,v)
+        e.preset = k-1600
+    }
+}
