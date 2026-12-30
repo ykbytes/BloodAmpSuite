@@ -22,8 +22,14 @@ priv fn approach(x: f64,target: u64) -> f64 {
 }
 priv fn animate(mut e: Editor) {
     e.ticks += 1
+    if e.fret_open && slot_of(e,12) < 0 { e.fret_open = false; e.popup = -1 }
     if e.ticks == 3 && e.preset == -1 && e.undo.len() == 0 {
         e.preset = restored_sound(e.values,e.saved)
+        if e.preset >= 0 && e.preset < 160 && CATEGORY[e.preset.to_u64()] == 5 {
+            e.song = e.preset
+            e.preset = -2
+        }
+        if board_size(e) == 1 && slot_of(e,12) >= 0 { focus_fret(mut e) }
         e.dirty = true
     }
     e.rail = std.num.min(e.rail,visible_limit(e))
@@ -42,11 +48,13 @@ priv fn locate(e: Editor) -> i32 {
     -1
 }
 priv fn remember(mut e: Editor) {
-    if e.undo.len() >= 250*64 {
-        for j in 250..e.undo.len() { e.undo[j-250] = e.undo[j] }
-        e.undo.truncate(250*63)
+    // Each entry includes the pedal-local song selection after the controls.
+    if e.undo.len() >= 251*64 {
+        for j in 251..e.undo.len() { e.undo[j-251] = e.undo[j] }
+        e.undo.truncate(251*63)
     }
     for i in 0..250u64 { e.undo.push(e.values[i]) }
+    e.undo.push(e.song.to_f32())
     e.redo.truncate(0)
 }
 priv fn apply_settings(mut e: Editor, v: [f32;250]) needs { HostUI } {
@@ -60,13 +68,21 @@ priv fn apply_settings(mut e: Editor, v: [f32;250]) needs { HostUI } {
 }
 priv fn history(mut e: Editor, redo: bool) needs { HostUI } {
     let n = if redo { e.redo.len() } else { e.undo.len() }
-    if n < 250 { return }
+    if n < 251 { return }
     let v = DEFAULT
     for i in 0..250u64 {
-        if redo { v[i] = e.redo[n-250+i]; e.undo.push(e.values[i]) }
-        else { v[i] = e.undo[n-250+i]; e.redo.push(e.values[i]) }
+        if redo { v[i] = e.redo[n-251+i]; e.undo.push(e.values[i]) }
+        else { v[i] = e.undo[n-251+i]; e.redo.push(e.values[i]) }
     }
-    if redo { e.redo.truncate(n-250) } else { e.undo.truncate(n-250) }
+    if redo {
+        e.undo.push(e.song.to_f32())
+        e.song = e.redo[n-1].to_i32()
+        e.redo.truncate(n-251)
+    } else {
+        e.redo.push(e.song.to_f32())
+        e.song = e.undo[n-1].to_i32()
+        e.undo.truncate(n-251)
+    }
     apply_settings(mut e,v)
 }
 priv fn toggle_port(mut e: Editor,id: u64) needs { HostUI } {
@@ -74,31 +90,63 @@ priv fn toggle_port(mut e: Editor,id: u64) needs { HostUI } {
     update_editor(mut e,id,v)
 }
 
+// Only the four pedal knobs belong to a song. Bypass, chain order and
+// gain staging are under the player's control throughout auditioning.
+priv fn tuning_values(v: [f32;250], index: u64) -> [f32;250] {
+    let next = v
+    let song = factory(index)
+    for i in 172..176u64 { next[i] = song[i] }
+    next
+}
+priv fn choose_song(mut e: Editor,index: u64) needs { HostUI } {
+    if CATEGORY[index] != 5 || slot_of(e,12) < 0 { return }
+    remember(mut e)
+    let v = tuning_values(e.values,index)
+    apply_settings(mut e,v)
+    e.song = index.to_i32()
+    e.popup = -1
+    e.fret_open = true
+}
+priv fn focus_fret(mut e: Editor) {
+    e.drawer = false
+    e.fret_open = true
+    e.rail = std.num.min(visible_limit(e),std.num.max(0i32,slot_of(e,12)).to_u64())
+    e.slide = e.rail.to_f64()
+    e.dirty = true
+}
 priv fn choose(mut e: Editor,index: u64) needs { HostUI } {
+    if CATEGORY[index] == 5 { choose_song(mut e,index); return }
     remember(mut e)
     let v = factory(index)
-    if e.keep && CATEGORY[index] == 5 {
-        let cursor = 65u64
+    // Keep an existing FretShift in front of the new factory tone.
+    if slot_of(e,12) >= 0 {
+        let pos = 65u64
+        v[64] = 12.0
+        let rig = factory(index)
         for i in 64..94u64 {
-            if cursor < 94 && e.values[i] >= 0.0 && e.values[i] != 12.0 { v[cursor] = e.values[i]; cursor += 1 }
+            if rig[i] >= 0.0 && rig[i] != 12.0 && pos < 94 { v[pos] = rig[i]; pos += 1 }
         }
-        for i in 0..250u64 {
-            if (i < 64 || i >= 94) && i != 106 && (i < 172 || i > 175) { v[i] = e.values[i] }
-        }
+        for i in pos..94u64 { v[i] = -1.0 }
+        v[106] = e.values[106]
+        for i in 172..176u64 { v[i] = e.values[i] }
     }
     apply_settings(mut e,v)
     e.preset = index.to_i32()
     e.rail = 0
     e.slide = 0.0
-    if CATEGORY[index] == 5 { e.page = 0; e.drawer = false }
 }
-priv fn advance(mut e: Editor,d: i32,practice: bool) needs { HostUI } {
-    let id = e.preset
-    if id < 0 { id = if d < 0 { 0 } else { -1 } }
+priv fn next_sound(current: i32,d: i32,practice: bool) -> u64 {
+    let id = current
+    if id < 0 || id >= 160 { id = if d < 0 { 0 } else { -1 } }
     for _ in 0..160u64 {
         id = (id+160+d)%160
-        if !practice || CATEGORY[id.to_u64()] == 5 { choose(mut e,id.to_u64()); return }
+        if (CATEGORY[id.to_u64()] == 5) == practice { return id.to_u64() }
     }
+    0
+}
+priv fn advance(mut e: Editor,d: i32,practice: bool) needs { HostUI } {
+    let id = next_sound(if practice { e.song } else { e.preset },d,practice)
+    choose(mut e,id)
 }
 priv fn order_pedal(mut e: Editor,p: u64,at: i32,replace: bool) needs { HostUI } {
     let n = board_size(e)
@@ -123,6 +171,7 @@ priv fn route_pedal(mut e: Editor,p: u64) needs { HostUI } {
         let pos = if p == 24 && board_size(e) > 0 { 0i32 } else { 30i32 }
         order_pedal(mut e,p,pos,false)
     }
+    e.fret_open = false
     e.page = 0
     e.rail = std.num.min(visible_limit(e),std.num.max(0i32,slot_of(e,p)).to_u64())
 }
@@ -140,9 +189,12 @@ priv fn move_mic(mut e: Editor,id: u64) needs { HostUI } {
 priv fn handle_action(mut e: Editor,k: i32,stamp: u64) needs { HostUI } {
     e.dirty = true
     if k == 300 || k == 362 {
-        e.popup = 300
-        e.users = false; e.fav_only = false; e.category = if k == 362 { 5 } else { -1 }
+        e.popup = k
+        e.users = false; e.fav_only = false; e.category = -1
         e.start = 0
+        if k == 362 && e.song >= 0 {
+            for i in 0..e.song.to_u64() { if CATEGORY[i] == 5 { e.start += 1 } }
+        }
         e.text.truncate(0)
     } else if k == 301 || k == 302 || k == 363 || k == 364 {
         advance(mut e,if k == 301 || k == 363 { -1 } else { 1 },k >= 363)
@@ -188,11 +240,19 @@ priv fn handle_action(mut e: Editor,k: i32,stamp: u64) needs { HostUI } {
         remember(mut e)
         for i in 37..46u64 { update_editor(mut e,i,0.0) }
     } else if k == 351 || k == 352 { remember(mut e); route_pedal(mut e,if k == 351 { 24 } else { 25 }) }
-    else if k == 360 { e.drawer = !e.drawer }
+    else if k == 360 { e.fret_open = false; e.drawer = !e.drawer }
+    else if k == 361 { focus_fret(mut e) }
+    else if k == 367 { e.fret_open = false }
+    else if k == 369 && e.song >= 0 { choose_song(mut e,e.song.to_u64()) }
+    else if k == 368 {
+        remember(mut e)
+        if slot_of(e,12) < 0 { order_pedal(mut e,12,if board_size(e) > 0 { 0 } else { 30 },false) }
+        focus_fret(mut e)
+    }
     else if k == 365 && e.rail > 0 { e.rail -= 1 }
     else if k == 366 { e.rail = std.num.min(e.rail+1,visible_limit(e)) }
     else if k >= 370 && k <= 372 { e.scroll = if k == 370 { 0 } else if k == 371 { 6 } else { 9 } }
-    else if k >= 400 && k < 650 { e.popup = k; e.start = 0 }
+    else if k >= 400 && k < 650 { e.popup = k; e.start = if k == 572 { step_index(e,172)/3 } else { 0 } }
     else if k >= 700 && k < 712 { remember(mut e); update_editor(mut e,173,(k-700).to_f32()) }
     else if k >= 900 && k < 930 { remember(mut e); order_pedal(mut e,(k-900).to_u64(),-1,false) }
     else if k >= 1000 { popup_action(mut e,k) }
@@ -209,10 +269,12 @@ priv fn finish_drag(mut e: Editor,k: i32,over: i32) needs { HostUI } {
             update_editor(mut e,src,w)
         } else if v >= 1.0 { e.page = v.to_u64()-1 }
     }
-    if k < 800 || k >= 880 { return }
+    if k < 800 || k >= 880 || e.fret_open { return }
     let catalog = k >= 850
     let p = if catalog { (k-850).to_u64() } else { step_index(e,64+(k-800).to_u64()) }
+    if !catalog && p == 12 && std.f64.abs(e.down_x-e.x)+std.f64.abs(e.down_y-e.y) < 5.0 { focus_fret(mut e); return }
     if catalog && over == k {
+        if p == 12 { handle_action(mut e,368,0); return }
         remember(mut e)
         let dest = if slot_of(e,p) >= 0 { -1i32 } else { 30i32 }
         order_pedal(mut e,p,dest,false)
@@ -229,17 +291,19 @@ priv fn finish_drag(mut e: Editor,k: i32,over: i32) needs { HostUI } {
     let target = if was >= 0 && dest > was { dest+1 } else { dest }
     let replace = catalog && was < 0 && std.f64.abs(e.x-26.0-pitch*(dest.to_f64()-e.slide+0.5)) < pitch*0.32
     order_pedal(mut e,p,if target >= n { 30 } else { target },replace)
+    if catalog && p == 12 { focus_fret(mut e) }
 }
 priv fn wheel(mut e: Editor,k: i32,d: i32) needs { HostUI } {
-    if e.popup == 300 { e.start = std.num.max(0i32,e.start.to_i32()+3*d).to_u64() }
+    if e.popup == 300 || e.popup == 362 { e.start = std.num.max(0i32,e.start.to_i32()+3*d).to_u64() }
     else if e.popup >= 400 && e.popup < 650 { e.start = std.num.max(0i32,e.start.to_i32()+3*d).to_u64() }
+    else if k >= 362 && k <= 364 { advance(mut e,d,true) }
     else if k >= 300 && k <= 302 { advance(mut e,d,false) }
     else if k >= 0 && k < 250 {
         remember(mut e)
         let i = k.to_u64()
         let next = e.values[i]-d.to_f32()*UI_STEPS[i]
         update_editor(mut e,i,next)
-    } else if e.page == 0 && e.popup < 0 {
+    } else if e.page == 0 && e.popup < 0 && !e.fret_open {
         if e.drawer && e.x >= 978.0 { e.scroll = std.num.clamp(e.scroll.to_i32()+d,0i32,9i32).to_u64() }
         else { e.rail = std.num.clamp(e.rail.to_i32()+d,0i32,visible_limit(e).to_i32()).to_u64() }
     }

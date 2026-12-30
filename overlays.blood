@@ -1,6 +1,6 @@
 namespace bloodampsuite
 
-priv const CATEGORIES: [str;7] = ["All categories","Clean","Crunch","Lead","High-Gain","Ambient","FretShift"]
+priv const CATEGORIES: [str;7] = ["All categories","Clean","Crunch","Lead","High-Gain","Ambient","Other"]
 
 priv fn typed(e: Editor) -> str {
     let v = std.Vec.new<u8>()
@@ -39,26 +39,36 @@ priv fn scroll_thumb(mut e: Editor,max: u64) needs { Draw } {
     hitbox(mut e,1058.0,177.0,14.0,416.0,1010)
 }
 priv fn browser(mut e: Editor) needs { Draw } {
-    dialog(mut e,202.0,101.0,876.0,558.0,"PRESET BROWSER")
+    let songs = e.popup == 362
+    dialog(mut e,202.0,101.0,876.0,558.0,if songs { "FRETSHIFT" } else { "PRESET BROWSER" })
     let c = e.gc
     let users = e.users
-    button(mut e,435.0,115.0,139.0,36.0,"Factory presets",!users,1001)
-    button(mut e,580.0,115.0,100.0,36.0,"User",users,1002)
+    if songs {
+        title(c,427.0,138.0,244.0,14.0,"STANDARD E   /   SONGS",MINT)
+        button(mut e,909.0,115.0,100.0,36.0,"Clear",false,1003)
+    } else {
+        button(mut e,435.0,115.0,139.0,36.0,"Factory presets",!users,1001)
+        button(mut e,580.0,115.0,100.0,36.0,"User",users,1002)
+    }
     rounded(c,690.0,115.0,208.0,36.0,4.0,0x0d0e11)
-    title(c,696.0,138.0,196.0,13.0,if e.text.len() == 0 { "Find artist or preset" } else { typed(e) },if e.text.len() == 0 { MUTED } else { WHITE })
+    title(c,696.0,138.0,196.0,13.0,if e.text.len() == 0 { if songs { "Type a song name" } else { "Find artist or preset" } } else { typed(e) },if e.text.len() == 0 { MUTED } else { WHITE })
     hitbox(mut e,690.0,115.0,208.0,36.0,1003)
-    button(mut e,909.0,115.0,100.0,36.0,"+ Save as",true,1004)
-    for i in 0..7u64 {
-        let active = e.category == i.to_i32()-1
-        button(mut e,224.0,179.0+45.0*i.to_f64(),167.0,38.0,CATEGORIES[i],active,1020+i.to_i32())
+    if songs {
+        title(c,222.0,214.0,172.0,14.0,"SONG TUNINGS",WHITE)
+        title(c,222.0,258.0,172.0,13.0,"Select a song to set",MUTED)
+        title(c,222.0,280.0,172.0,13.0,"the four pedal knobs.",MUTED)
+        title(c,222.0,337.0,172.0,13.0,"Your amp and effects",MINT)
+        title(c,222.0,359.0,172.0,13.0,"stay as they are.",MINT)
+    } else {
+        button(mut e,909.0,115.0,100.0,36.0,"+ Save as",true,1004)
+        let categories = if users { 7u64 } else { 6u64 }
+        for i in 0..categories {
+            let active = e.category == i.to_i32()-1
+            button(mut e,224.0,179.0+45.0*i.to_f64(),167.0,38.0,CATEGORIES[i],active,1020+i.to_i32())
+        }
     }
     let fav = e.fav_only
-    let keep = e.keep
     button(mut e,224.0,503.0,167.0,38.0,"★  Favorites",fav,1005)
-    if e.category == 5 && !users {
-        button(mut e,224.0,550.0,167.0,35.0,"Keep amp & FX",keep,1006)
-        title(c,224.0,609.0,167.0,12.0,if keep { "Tuning only" } else { "Full practice preset" },MUTED)
-    }
     let list: [u64;160] = [0;160]
     let count = 0u64
     let limit = if users { e.saved.len() } else { 160u64 }
@@ -66,6 +76,7 @@ priv fn browser(mut e: Editor) needs { Draw } {
         let id = if users { 160+i } else { i }
         let category = if users { e.saved[i].category } else { CATEGORY[i] }
         let name = if users { e.saved[i].name } else { BANK_NAMES[i] }
+        if !users && (category == 5) != songs { continue }
         if (e.category < 0 || category == e.category) && (!fav || e.fav[id]) && matches_search(name,e.text) {
             list[count] = id
             count += 1
@@ -76,7 +87,7 @@ priv fn browser(mut e: Editor) needs { Draw } {
     for j in 0..10u64 {
         if e.start+j >= count { break }
         let i = list[e.start+j]
-        let active = i.to_i32() == e.preset
+        let active = i.to_i32() == (if songs { e.song } else { e.preset })
         let y = 177.0+42.0*j.to_f64()
         rounded(c,411.0,y,646.0,39.0,4.0,if active { 0x57302b } else { 0x141418 })
         title(c,411.0,y+26.0,45.0,18.0,"★",if e.fav[i] { GOLD } else { 0x54545au64 })
@@ -104,7 +115,7 @@ priv fn browser(mut e: Editor) needs { Draw } {
         button(mut e,777.0,602.0,52.0,34.0,"↑",false,1011)
         button(mut e,834.0,602.0,52.0,34.0,"↓",false,1012)
     }
-    button(mut e,898.0,602.0,159.0,34.0,"Done",true,1000)
+    button(mut e,898.0,602.0,159.0,34.0,if songs { "Back to frets" } else { "Done" },true,1000)
 }
 priv fn selector(mut e: Editor,id: u64) needs { Draw } {
     dialog(mut e,202.0,101.0,876.0,558.0,UI_LABELS[id])
@@ -153,7 +164,7 @@ priv fn settings(mut e: Editor) needs { Draw } {
 priv fn overlay(mut e: Editor) needs { Draw } {
     let c = e.gc
     let popup = e.popup
-    if popup == 300 { browser(mut e) }
+    if popup == 300 || popup == 362 { browser(mut e) }
     else if popup >= 400 && popup < 650 { selector(mut e,(popup-400).to_u64()) }
     else if popup == 306 { settings(mut e) }
     else if popup == 307 {
@@ -212,7 +223,6 @@ priv fn popup_action(mut e: Editor,k: i32) needs { HostUI } {
         }
     }
     if k == 1005 { e.fav_only = !e.fav_only; e.start = 0 }
-    if k == 1006 { e.keep = !e.keep }
     if k == 1009 && e.text.len() > 0 {
         let name = typed(e)
         if e.popup == 1004 {

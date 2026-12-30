@@ -155,7 +155,7 @@ fn vst_class2(obj: u64, index: i32, out: u64) -> i32 {
         put32(out+116,0)
         text_out(out+120,b"Fx|Distortion",128,false)
         text_out(out+248,b"ykbytes",64,false)
-        text_out(out+312,b"0.1.0",64,false)
+        text_out(out+312,b"0.1.1",64,false)
         text_out(out+376,b"VST 3.8.0",64,false)
     }
     0

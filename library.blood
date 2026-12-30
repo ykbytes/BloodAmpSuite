@@ -79,10 +79,22 @@ priv fn keyboard(mut e: Editor) needs { X11, HostUI } {
     let bytes: [u8;16] = [0;16]
     let n = X11.lookup(e.event,mut bytes,16,mut key,0)
     e.dirty = true
-    if key == 65307 { e.popup = -1; return }
-    if e.popup != 300 && e.popup != 1004 && e.popup != 1007 { return }
+    if key == 65307 {
+        if e.popup < 0 && e.page == 0 { e.fret_open = false; e.drawer = false }
+        e.popup = -1
+        return
+    }
+    if e.popup != 300 && e.popup != 362 && e.popup != 1004 && e.popup != 1007 { return }
     if key == 65293 {
-        if e.popup == 300 { e.popup = -1 } else { popup_action(mut e,1009) }
+        if e.popup == 362 {
+            let skip = e.start
+            for i in 0..160u64 {
+                if CATEGORY[i] == 5 && (!e.fav_only || e.fav[i]) && matches_search(BANK_NAMES[i],e.text) {
+                    if skip == 0 { choose_song(mut e,i); return }
+                    skip -= 1
+                }
+            }
+        } else if e.popup == 300 { e.popup = -1 } else { popup_action(mut e,1009) }
         return
     }
     if key == 65365 || key == 65366 { popup_action(mut e,if key == 65365 { 1011 } else { 1012 }); return }

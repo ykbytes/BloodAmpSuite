@@ -11,9 +11,11 @@ priv fn fret_guide(mut e: Editor) needs { Draw } {
     title(c,302.0,240.0,160.0,18.0,"STANDARD E",WHITE)
     button(mut e,467.0,220.0,72.0,34.0,"${key}  ▾",false,573)
     button(mut e,547.0,220.0,207.0,34.0,"${name}  ▾",false,572)
-    button(mut e,1010.0,220.0,37.0,34.0,"‹",false,363)
-    button(mut e,1053.0,220.0,128.0,34.0,"Song tunings",true,362)
-    button(mut e,1187.0,220.0,37.0,34.0,"›",false,364)
+    let song = if e.song >= 0 { BANK_NAMES[e.song.to_u64()] } else { "Choose song" }
+    let edited = if e.song >= 0 { !same_sound(e.values,tuning_values(e.values,e.song.to_u64())) } else { false }
+    button(mut e,776.0,220.0,36.0,34.0,"‹",false,363)
+    button(mut e,818.0,220.0,364.0,34.0,if edited { "${song}  *  ▾" } else { "${song}  ▾" },true,362)
+    button(mut e,1188.0,220.0,36.0,34.0,"›",false,364)
     let strings: [u64;6] = [64,59,55,50,45,40]
     let pitch = e.meters[2]
     let note = if pitch > 0.0 { std.f32.round(69.0+12.0*std.f32.log2(pitch/e.reference)).to_i32() } else { -1 }
@@ -43,7 +45,8 @@ priv fn fret_guide(mut e: Editor) needs { Draw } {
     title(c,385.0,536.0,90.0,13.0,"+ Raised",GOLD)
     title(c,493.0,536.0,95.0,13.0,"− Lowered",MINT)
     title(c,790.0,536.0,423.0,13.0,"Offsets in cents    /    Click a note to set the root",MUTED)
-    button(mut e,307.0,559.0,128.0,34.0,"+  Add pedal",false,360)
+    if edited { button(mut e,307.0,559.0,170.0,34.0,"Restore song tuning",false,369) }
+    else { title(c,307.0,582.0,210.0,13.0,"Esc   /   Return to pedals",MUTED) }
     title(c,737.0,582.0,482.0,13.0,if on(e,106) { "Play one string at a time    /    Live positions light up" } else { "FretShift bypassed" },MINT)
 }
 
@@ -55,7 +58,7 @@ priv fn paint_stomp(mut e: Editor,p: u64,x: f64,y: f64,w: f64,slot: u64) needs {
     let tint = PEDAL_COL[p]
     rounded(c,left-2.0,y+5.0,w+4.0,h+6.0,19.0,0x101012)
     sprite(mut e,14+p+(if lit { 30u64 } else { 0u64 }),left-w*0.01364,y,w*1.02728,h)
-    hitbox(mut e,left,y,w,h,800+slot.to_i32())
+    if !e.fret_open { hitbox(mut e,left,y,w,h,800+slot.to_i32()) }
     let col = if p == 3 || p == 9 || p == 12 || p == 16 || p == 22 { 0x4b1f15u64 }
         else if p == 1 || p == 4 || p == 7 || p == 10 || p == 14 || p == 15 { RED } else { WHITE }
     for i in 0..4u64 {
@@ -64,10 +67,12 @@ priv fn paint_stomp(mut e: Editor,p: u64,x: f64,y: f64,w: f64,slot: u64) needs {
         dial(mut e,124+p*4+i,x+w*dx,y+h*dy,w*0.101,col)
     }
     if p == 12 {
-        title(c,x-0.4*w,y+h*0.656,0.2*w,16.0,display_value(173,e.values[173]),MINT)
-        title(c,x-0.17*w,y+h*0.653,0.55*w,14.0,display_value(172,e.values[172]),MINT)
-        hitbox(mut e,x-0.41*w,y+h*0.578,0.22*w,h*0.12,573)
-        hitbox(mut e,x-0.19*w,y+h*0.578,0.60*w,h*0.12,572)
+        rounded(c,x-0.398*w,y+h*0.583,0.796*w,0.111*h,4.0,0x071215)
+        let key = display_value(173,e.values[173])
+        let map = display_value(172,e.values[172])
+        title(c,x-0.39*w,y+h*0.625,0.78*w,13.0,"${key}   ${map}",MINT)
+        title(c,x-0.39*w,y+h*0.67,0.78*w,11.0,if e.fret_open { "SONGS   ▾" } else { "FRETBOARD   ›" },WHITE)
+        hitbox(mut e,x-0.42*w,y+h*0.577,0.84*w,h*0.12,if e.fret_open { 362 } else { 361 })
     }
     if p == 24 || p == 25 {
         let mode = display_value(224,e.values[224])
@@ -106,9 +111,17 @@ priv fn board_view(mut e: Editor) needs { Draw } {
     let pitch = if drawer { 231.5f64 } else { 245.6f64 }
     let w = pitch-39.0
     let h = w*1.8
+    let fret = slot_of(e,12)
+    if fret >= 0 && e.fret_open {
+        title(c,194.0,90.0,235.0,14.0,"FRETSHIFT   /   FRETBOARD",MINT)
+        button(mut e,1052.0,67.0,198.0,36.0,"‹  Back to pedals",false,367)
+        sprite(mut e,74,0.0,114.0,1280.0,606.0)
+        paint_stomp(mut e,12,149.0,217.0,206.6,fret.to_u64())
+        fret_guide(mut e)
+        return
+    }
     title(c,194.0,90.0,260.0,13.0,"${n} / 30    •    Drag to move or replace",MUTED)
     button(mut e,1081.0,67.0,174.0,36.0,if drawer { "Close collection" } else { "+  Add pedal" },drawer,360)
-    if slot_of(e,12) >= 0 { button(mut e,620.0,67.0,182.0,36.0,"FretShift tunings",false,362) }
     if n > visible {
         button(mut e,831.0,67.0,44.0,36.0,"‹",false,365)
         let rail = e.rail
@@ -141,8 +154,7 @@ priv fn board_view(mut e: Editor) needs { Draw } {
         box(c,36.0,707.0,length,4.0,0x101013)
         box(c,36.0+length*e.slide/n.to_f64(),707.0,length*visible.to_f64()/n.to_f64(),4.0,RED)
     }
-    if n == 1 && slot_of(e,12) >= 0 && !drawer { fret_guide(mut e) }
-    else if n < visible {
+    if n < visible {
         let x = 45.5+n.to_f64()*pitch
         dim(c,x,403.0-h*0.5,w,h,0.58)
         title(c,x,399.0,w,46.0,"+",MUTED)
@@ -158,9 +170,11 @@ priv fn board_view(mut e: Editor) needs { Draw } {
         Draw.save(c)
         Draw.box(c,978.0,155.0,302.0,556.0)
         Draw.clip(c)
-        for i in 0..30u64 {
-            let x = 989.0+(i%2).to_f64()*143.0
-            let y = 155.0+((i/2).to_f64()-e.browse)*92.66667
+        let order: [u64;30] = [0,1,2,3,4,5,6,7,8,9,10,11,16,17,18,19,20,21,12,13,14,15,22,23,24,25,26,27,28,29]
+        for row in 0..30u64 {
+            let i = order[row]
+            let x = 989.0+(row%2).to_f64()*143.0
+            let y = 155.0+((row/2).to_f64()-e.browse)*92.66667
             if y+86.0 < 155.0 || y > 711.0 { continue }
             let present = slot_of(e,i) >= 0
             let color = if present { PEDAL_COL[i] } else { 0x363639u64 }
@@ -172,7 +186,7 @@ priv fn board_view(mut e: Editor) needs { Draw } {
                 pointer(c,x+17.0+(k%2).to_f64()*16.0,y+18.0+(k/2).to_f64()*14.5,3.8,((e.values[id]-MIN[id])/(MAX[id]-MIN[id])).to_f64(),WHITE)
             }
             title(c,x+47.0,y+35.0,85.0,12.0,UI_PEDALS[i],WHITE)
-            title(c,x+47.0,y+59.0,85.0,12.0,if present { "− Remove" } else { "+ Add" },if present { color } else { MUTED })
+            title(c,x+47.0,y+59.0,85.0,12.0,if i == 12 { if present { "Fretboard" } else { "+ Add / Edit" } } else if present { "− Remove" } else { "+ Add" },if present { color } else { MUTED })
             hitbox(mut e,x,std.num.max(155.0f64,y),137.0,std.num.min(711.0f64,y+86.0)-std.num.max(155.0f64,y),850+i.to_i32())
         }
         box(c,1273.0,155.0+e.browse*37.0667,3.0,222.4,RED)

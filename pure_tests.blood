@@ -67,3 +67,27 @@ test "preset search is case insensitive" {
     assert matches_search(BANK_NAMES[15],b"fusion")
     assert !matches_search(BANK_NAMES[15],b"studio")
 }
+
+test "FretShift song selection changes only pedal controls on a populated board" {
+    let v = DEFAULT
+    v[70] = 12.0
+    v[106] = 1.0
+    v[9] = 7.8
+    for i in 0..160u64 {
+        if CATEGORY[i] != 5 { continue }
+        let song = factory(i)
+        let next = tuning_values(v,i)
+        for j in 0..250u64 {
+            if j >= 172 && j < 176 { assert next[j] == song[j] }
+            else { assert next[j] == v[j] }
+        }
+    }
+}
+
+test "rig and song arrows cycle separately in both directions" {
+    assert next_sound(14,1,false) == 20
+    assert next_sound(20,-1,false) == 14
+    assert next_sound(159,1,true) == 15
+    assert next_sound(15,-1,true) == 159
+    assert next_sound(19,1,true) == 120
+}

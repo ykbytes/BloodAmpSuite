@@ -10,7 +10,7 @@
 
 Keep your guitar in standard E. Pick a tuning in FretShift and watch the fretboard highlight the notes you play. Switch from a clean combo to a high-gain head, move both microphones across the cone and save the entire rig as a preset.
 
-**14 amp voicings** &nbsp; · &nbsp; **30 pedals** &nbsp; · &nbsp; **160 factory presets** &nbsp; · &nbsp; **84 fret maps**
+**14 amp voicings** &nbsp; · &nbsp; **30 pedals** &nbsp; · &nbsp; **115 factory rigs** &nbsp; · &nbsp; **45 song tunings** &nbsp; · &nbsp; **84 fret maps**
 
 <table>
 <tr>
@@ -43,16 +43,16 @@ Restart your host or rescan plugins. In REAPER, select your guitar input on a tr
 
 ## Three things to try
 
-1. **Play a microtonal line.** Click the preset name → **FretShift** → **Nuclear Fusion · Cover E** → **Done**. Play one note at a time. The six-string guide shows raised and lowered notes. Select **Keep amp & FX** to try another tuning with your current sound.
+1. **Play a microtonal line.** Go to **Pedalboard → Add pedal → Pitch / MIDI → FretShift**. The fretboard opens automatically. Choose **Songs → Nuclear Fusion · Cover E** and play one note at a time. Click a fret to change the root or select any of the 84 scales. Press Esc to return to the board. Click the pedal’s **Fretboard** display to reopen it.
 2. **Compare two tones.** Use A/B to switch settings. Drag knobs vertically, hold Shift for fine adjustments, scroll for individual steps or right-click to reset. Drag mic A or B horizontally for axis and vertically for distance.
 3. **Drive a synth.** Add **Audio MIDI** on the pedalboard and route the plugin’s MIDI output to an instrument in your DAW. Try Mono for single lines and Poly for simple chords. Tracking works best with a clean input and clear attacks.
 
 <details>
-<summary><strong>Browse the 45 FretShift practice presets</strong></summary>
+<summary><strong>Browse the 45 FretShift song tunings</strong></summary>
 
-[![FretShift category in the factory preset browser](docs/browser.png)](docs/browser.png)
+[![FretShift pedal song browser](docs/browser.png)](docs/browser.png)
 
-Scroll the list, search by name or star a favorite. The two formats share up to 64 user saves in <code>~/.bloodampsuite-v1</code>.
+Scroll the list, type to search, press Enter to load the first visible match or star a favorite. Song changes affect only Scale, Root, Glide and Correct. Use the arrows or scroll over the song name to audition adjacent tunings. The global factory browser keeps an existing FretShift at the front of the chain. User snapshots recall the entire rig. The two formats share up to 64 user saves in <code>~/.bloodampsuite-v1</code>.
 
 </details>
 

@@ -23,11 +23,6 @@
 <https://ykbytes.github.io/blood-dsp/pure/preset/factory12> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
 <https://ykbytes.github.io/blood-dsp/pure/preset/factory13> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
 <https://ykbytes.github.io/blood-dsp/pure/preset/factory14> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/fret0> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/fret1> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/fret2> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/fret3> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/fret4> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
 <https://ykbytes.github.io/blood-dsp/pure/preset/artist0> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
 <https://ykbytes.github.io/blood-dsp/pure/preset/artist1> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
 <https://ykbytes.github.io/blood-dsp/pure/preset/artist2> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
@@ -128,47 +123,6 @@
 <https://ykbytes.github.io/blood-dsp/pure/preset/artist97> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
 <https://ykbytes.github.io/blood-dsp/pure/preset/artist98> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
 <https://ykbytes.github.io/blood-dsp/pure/preset/artist99> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE0> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE1> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE2> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE3> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE4> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE5> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE6> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE7> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE8> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE9> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE10> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE11> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE12> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE13> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE14> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE15> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE16> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE17> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE18> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE19> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE20> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE21> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE22> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE23> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE24> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE25> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE26> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE27> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE28> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE29> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE30> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE31> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE32> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE33> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE34> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE35> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE36> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE37> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE38> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-<https://ykbytes.github.io/blood-dsp/pure/preset/standardE39> a pset:Preset ; lv2:appliesTo <https://ykbytes.github.io/blood-dsp/pure> ; rdfs:seeAlso <presets.ttl> .
-
 <https://ykbytes.github.io/blood-dsp/pure#editor>
     a ui:X11UI ;
     ui:binary <bloodamp.so> ;
